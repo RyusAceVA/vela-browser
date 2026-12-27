@@ -792,8 +792,8 @@ class BrowserController(private val appContext: Context) {
     }
 
     /**
-     * Turns Google Search pages (results, AI Overview, AI Mode, search overlay, headers & footers)
-     * into pure `#000000` OLED black — active ONLY when Vela's theme is set to OLED (never classic Dark).
+     * Turns Google Search pages (results, AI Overview, AI Mode, search overlay, cards, headers & footers)
+     * into 100% pure `#000000` OLED black — active ONLY when Vela's theme is set to OLED (never classic Dark).
      */
     private fun injectGoogleOledScript(view: WebView, enable: Boolean) {
         if (!enable) {
@@ -804,6 +804,7 @@ class BrowserController(private val appContext: Context) {
                     var s = document.getElementById('vela-google-oled');
                     if (s) s.remove();
                     if (window.__velaOledObs) { window.__velaOledObs.disconnect(); window.__velaOledObs = null; }
+                    document.querySelectorAll('[data-vela-oled]').forEach(function(el){ el.removeAttribute('data-vela-oled'); });
                   } catch(e){}
                 })();
                 """.trimIndent(),
@@ -817,19 +818,36 @@ class BrowserController(private val appContext: Context) {
               try {
                 var css = [
                   'html, body, #main, #cnt, #rcnt, #center_col, #search, #rso, #topstuff, #botstuff,',
-                  '#appbar, #hdtb, #sfcnt, #fbar, header, footer, main, .sfbg, .minidiv,',
-                  '[role="main"], [role="banner"], [role="contentinfo"] {',
+                  '#appbar, #hdtb, #sfcnt, #fbar, header, footer, main, nav, section, article, aside,',
+                  '.sfbg, .minidiv, .Ww4FFb, .MjjYud, .mnr-c, .xpd, .kp-blk, .s8GCU,',
+                  'g-card, g-inner-card, g-section-with-header, g-scrolling-carousel, g-expandable-container,',
+                  'g-accordion-expander, g-more-link, c-wiz,',
+                  '[role="main"], [role="banner"], [role="contentinfo"], [role="navigation"], [role="dialog"], [role="listbox"] {',
                   '  background-color: #000000 !important;',
                   '}',
                   ':root, html, body {',
                   '  --XHUGZc: #000000 !important;',
+                  '  --gS5jXb: #1a1a1a !important;',
                   '  --m3c2: #000000 !important;',
                   '  --m3c5: #000000 !important;',
-                  '  --m3c6: #0a0a0a !important;',
-                  '  --m3c7: #121212 !important;',
+                  '  --m3c6: #000000 !important;',
+                  '  --m3c7: #0a0a0a !important;',
+                  '  --m3c10: #000000 !important;',
+                  '  --m3c11: #000000 !important;',
+                  '  --m3c12: #000000 !important;',
+                  '  --m3c15: #000000 !important;',
+                  '  --m3c16: #000000 !important;',
+                  '  --m3c17: #000000 !important;',
+                  '  --m3c22: #0a0a0a !important;',
+                  '  --gm3-sys-color-surface: #000000 !important;',
+                  '  --gm3-sys-color-surface-container: #000000 !important;',
+                  '  --gm3-sys-color-surface-container-low: #000000 !important;',
+                  '  --gm3-sys-color-surface-container-high: #0a0a0a !important;',
+                  '  --gm3-sys-color-surface-container-highest: #101010 !important;',
                   '}',
                   '[data-vela-oled="bg"] { background-color: #000000 !important; }',
-                  '[data-vela-oled="elev"] { background-color: #141414 !important; }'
+                  '[data-vela-oled="pill"] { background-color: #0c0c0c !important; border-color: #242424 !important; }',
+                  '[data-vela-oled="grad"] { background-image: linear-gradient(to bottom, rgba(0,0,0,0), #000000) !important; }'
                 ].join('\n');
 
                 var styleEl = document.getElementById('vela-google-oled');
@@ -840,41 +858,62 @@ class BrowserController(private val appContext: Context) {
                 }
                 if (styleEl.textContent !== css) styleEl.textContent = css;
 
-                function paintOled(root) {
-                  if (!root || !root.querySelectorAll) return;
-                  var nodes = root.querySelectorAll('div, section, header, footer, nav, main, article, aside, form, ul, li');
-                  var limit = Math.min(nodes.length, 650);
-                  for (var i = 0; i < limit; i++) {
-                    var el = nodes[i];
-                    if (el.id === 'vela-real-blur-top' || el.id === 'vela-real-blur-bottom') continue;
-                    var bg = getComputedStyle(el).backgroundColor;
-                    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgb(0, 0, 0)') continue;
-                    var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
-                    if (!m) continue;
-                    if (m[4] !== undefined && parseFloat(m[4]) < 0.85) continue;
-                    var r = +m[1], g = +m[2], b = +m[3];
-                    var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
-                    // Neutral Google dark grey surfaces only (preserve all brand/accent colors)
-                    if (maxC - minC <= 14) {
-                      if (maxC >= 10 && maxC <= 40) {
-                        el.setAttribute('data-vela-oled', 'bg');
-                      } else if (maxC >= 41 && maxC <= 56) {
-                        el.setAttribute('data-vela-oled', 'elev');
-                      }
-                    }
+                var SKIP = { SVG:1, PATH:1, IMG:1, VIDEO:1, CANVAS:1, PICTURE:1, SCRIPT:1, STYLE:1, LINK:1, META:1, BR:1, HR:1, IFRAME:1 };
+                var PILL_TAGS = { INPUT:1, TEXTAREA:1, BUTTON:1 };
+
+                function paintEl(el) {
+                  if (!el || el.nodeType !== 1 || SKIP[el.tagName]) return;
+                  if (el.id === 'vela-real-blur-top' || el.id === 'vela-real-blur-bottom') return;
+                  var cs = getComputedStyle(el);
+                  var bgImg = cs.backgroundImage;
+                  if (bgImg && bgImg.indexOf('gradient') !== -1 && (bgImg.indexOf('31, 31, 31') !== -1 || bgImg.indexOf('32, 33, 36') !== -1 || bgImg.indexOf('23, 23, 23') !== -1 || bgImg.indexOf('16, 18, 24') !== -1)) {
+                    el.setAttribute('data-vela-oled', 'grad');
+                    return;
+                  }
+                  var bg = cs.backgroundColor;
+                  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgb(0, 0, 0)') return;
+                  var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+                  if (!m) return;
+                  if (m[4] !== undefined && parseFloat(m[4]) < 0.7) return;
+                  var r = +m[1], g = +m[2], b = +m[3];
+                  var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+                  // Convert ALL neutral dark-grey Google surfaces (up to #444444) while keeping colored accents intact
+                  if (maxC - minC <= 18 && maxC >= 8 && maxC <= 68) {
+                    var role = el.getAttribute('role') || '';
+                    var isInteractivePill = PILL_TAGS[el.tagName] || role === 'button' || role === 'combobox' || role === 'search' || (parseFloat(cs.borderRadius) >= 16 && el.offsetHeight > 0 && el.offsetHeight <= 62 && maxC >= 40);
+                    el.setAttribute('data-vela-oled', isInteractivePill ? 'pill' : 'bg');
+                  }
+                }
+
+                function paintTree(root) {
+                  if (!root) return;
+                  if (root.nodeType === 1) paintEl(root);
+                  if (!root.querySelectorAll) return;
+                  var all = root.querySelectorAll('*');
+                  for (var i = 0; i < all.length; i++) {
+                    paintEl(all[i]);
                   }
                 }
 
                 if (document.body) {
-                  paintOled(document);
+                  paintTree(document.body);
                   if (!window.__velaOledObs) {
+                    var pending = [];
                     var timer = null;
-                    window.__velaOledObs = new MutationObserver(function() {
-                      if (timer) return;
-                      timer = setTimeout(function() {
-                        timer = null;
-                        paintOled(document);
-                      }, 120);
+                    window.__velaOledObs = new MutationObserver(function(muts) {
+                      for (var i = 0; i < muts.length; i++) {
+                        var added = muts[i].addedNodes;
+                        for (var j = 0; j < added.length; j++) {
+                          if (added[j].nodeType === 1) pending.push(added[j]);
+                        }
+                      }
+                      if (!timer && pending.length > 0) {
+                        timer = setTimeout(function() {
+                          timer = null;
+                          var batch = pending.splice(0, pending.length);
+                          for (var k = 0; k < batch.length; k++) paintTree(batch[k]);
+                        }, 80);
+                      }
                     });
                     window.__velaOledObs.observe(document.body, { childList: true, subtree: true });
                   }
