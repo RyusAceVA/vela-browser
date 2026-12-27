@@ -32,6 +32,29 @@ data class DownloadRecord(
     val createdAt: Long = System.currentTimeMillis(),
 )
 
+@Immutable
+data class SavedTabRecord(
+    val id: String,
+    val url: String,
+    val title: String,
+    val isDesktopMode: Boolean = false,
+    val groupId: String? = null,
+)
+
+@Immutable
+data class SavedTabGroupRecord(
+    val id: String,
+    val name: String,
+    val colorArgb: Long,
+)
+
+@Immutable
+data class SavedSession(
+    val tabs: List<SavedTabRecord>,
+    val groups: List<SavedTabGroupRecord>,
+    val activeTabId: String?,
+)
+
 /**
  * Local-only storage for bookmarks, history, and downloads.
  * Starts completely empty (zero dummy data) and never transmits anything off-device.
@@ -138,6 +161,74 @@ class BrowserDataStore(context: Context) {
             })
         }
         prefs.edit().putString("downloads", arr.toString()).apply()
+    }
+
+    fun saveSession(session: SavedSession) {
+        val root = JSONObject().apply {
+            put("activeTabId", session.activeTabId ?: "")
+            put("tabs", JSONArray().apply {
+                session.tabs.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id)
+                        put("url", t.url)
+                        put("title", t.title)
+                        put("isDesktopMode", t.isDesktopMode)
+                        put("groupId", t.groupId ?: "")
+                    })
+                }
+            })
+            put("groups", JSONArray().apply {
+                session.groups.forEach { g ->
+                    put(JSONObject().apply {
+                        put("id", g.id)
+                        put("name", g.name)
+                        put("colorArgb", g.colorArgb)
+                    })
+                }
+            })
+        }
+        prefs.edit().putString("session_v1", root.toString()).apply()
+    }
+
+    fun loadSession(): SavedSession? {
+        val raw = prefs.getString("session_v1", null) ?: return null
+        return runCatching {
+            val root = JSONObject(raw)
+            val tabsArr = root.optJSONArray("tabs") ?: return@runCatching null
+            val tabs = buildList {
+                for (i in 0 until tabsArr.length()) {
+                    val o = tabsArr.optJSONObject(i) ?: continue
+                    val gid = o.optString("groupId").ifBlank { null }
+                    add(
+                        SavedTabRecord(
+                            id = o.optString("id", UUID.randomUUID().toString()),
+                            url = o.optString("url"),
+                            title = o.optString("title", "Nouvel onglet"),
+                            isDesktopMode = o.optBoolean("isDesktopMode", false),
+                            groupId = gid,
+                        ),
+                    )
+                }
+            }
+            if (tabs.isEmpty()) return@runCatching null
+            val groupsArr = root.optJSONArray("groups")
+            val groups = buildList {
+                if (groupsArr != null) {
+                    for (i in 0 until groupsArr.length()) {
+                        val o = groupsArr.optJSONObject(i) ?: continue
+                        add(
+                            SavedTabGroupRecord(
+                                id = o.optString("id"),
+                                name = o.optString("name", "Groupe"),
+                                colorArgb = o.optLong("colorArgb", 0xFF4F52D6L),
+                            ),
+                        )
+                    }
+                }
+            }
+            val activeId = root.optString("activeTabId").ifBlank { tabs.first().id }
+            SavedSession(tabs = tabs, groups = groups, activeTabId = activeId)
+        }.getOrNull()
     }
 
     fun clearHistory() {

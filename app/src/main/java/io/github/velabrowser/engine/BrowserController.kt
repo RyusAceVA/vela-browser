@@ -53,6 +53,9 @@ import io.github.velabrowser.data.BrowserSettingsStore
 import io.github.velabrowser.data.DownloadRecord
 import io.github.velabrowser.data.FaviconCache
 import io.github.velabrowser.data.HistoryEntry
+import io.github.velabrowser.data.SavedSession
+import io.github.velabrowser.data.SavedTabGroupRecord
+import io.github.velabrowser.data.SavedTabRecord
 import io.github.velabrowser.extensions.ExtensionRepository
 import io.github.velabrowser.extensions.RunAt
 import io.github.velabrowser.extensions.VelaExtension
@@ -156,14 +159,57 @@ class BrowserController(private val appContext: Context) {
     var extensions by mutableStateOf(extensionRepo.loadExtensions())
         private set
 
-    var tabs by mutableStateOf(listOf(BrowserTab()))
+    private val initialSession: SavedSession? = dataStore.loadSession()
+
+    var tabs by mutableStateOf(
+        initialSession?.tabs?.map { st ->
+            BrowserTab(
+                id = st.id,
+                url = st.url,
+                title = st.title,
+                isPrivate = false,
+                isDesktopMode = st.isDesktopMode,
+                groupId = st.groupId,
+            )
+        }?.ifEmpty { listOf(BrowserTab()) } ?: listOf(BrowserTab()),
+    )
         private set
 
-    var tabGroups by mutableStateOf<List<TabGroup>>(emptyList())
+    var tabGroups by mutableStateOf(
+        initialSession?.groups?.map { sg ->
+            TabGroup(id = sg.id, name = sg.name, colorArgb = sg.colorArgb)
+        } ?: emptyList(),
+    )
         private set
 
-    var activeTabId by mutableStateOf(tabs.first().id)
+    var activeTabId by mutableStateOf(
+        initialSession?.activeTabId?.takeIf { id -> tabs.any { it.id == id } } ?: tabs.first().id,
+    )
         private set
+
+    private fun persistSession() {
+        val normalTabs = tabs.filterNot { it.isPrivate }
+        val activeNormalId = activeTabId.takeIf { id -> normalTabs.any { it.id == id } }
+            ?: normalTabs.firstOrNull()?.id
+        val usedGroupIds = normalTabs.mapNotNull { it.groupId }.toSet()
+        dataStore.saveSession(
+            SavedSession(
+                tabs = normalTabs.map {
+                    SavedTabRecord(
+                        id = it.id,
+                        url = it.url,
+                        title = it.title,
+                        isDesktopMode = it.isDesktopMode,
+                        groupId = it.groupId,
+                    )
+                },
+                groups = tabGroups.filter { it.id in usedGroupIds }.map {
+                    SavedTabGroupRecord(id = it.id, name = it.name, colorArgb = it.colorArgb)
+                },
+                activeTabId = activeNormalId,
+            ),
+        )
+    }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
@@ -429,6 +475,12 @@ class BrowserController(private val appContext: Context) {
         webViews[tab.id]?.let { return it }
         val wv = createConfiguredWebView(tab.id, tab.isPrivate)
         webViews[tab.id] = wv
+        // If this tab was restored from saved session, load its saved URL lazily!
+        if (!tab.isHome && wv.url.isNullOrBlank()) {
+            tabUrls[tab.id] = tab.url
+            val headers = buildPrivacyHeaders(tab.isPrivate)
+            if (headers.isEmpty()) wv.loadUrl(tab.url) else wv.loadUrl(tab.url, headers)
+        }
         return wv
     }
 
@@ -561,24 +613,19 @@ class BrowserController(private val appContext: Context) {
                         canGoForward = view.canGoForward(),
                     )
                 }
-                // Record history only for non-private tabs
+                // Record history & persist session only for non-private tabs
                 val tab = tabs.firstOrNull { it.id == tabId }
                 if (tab != null && !tab.isPrivate && (safeUrl.startsWith("http://") || safeUrl.startsWith("https://"))) {
                     recordHistory(pageTitle, safeUrl)
+                    persistSession()
                 }
 
-                // Luminance-verified theme sync: guarantees Light Vela -> Light Google & Dark Vela -> Dark Google,
-                // never double-inverting and never conflicting with device or Google account theme!
+                // Luminance-verified theme sync + real GPU progressive blur (top edge sits cleanly below status bar!)
                 val tabObj = tabs.firstOrNull { it.id == tabId }
                 val wantDark = settingsSnapshot.forceDarkWebPages ||
                     isEffectiveDarkTheme(settingsSnapshot, tabObj?.isPrivate == true)
                 val schemeValue = if (wantDark) "dark" else "light"
                 val isGoogleHost = (AdBlockEngine.extractHost(safeUrl) ?: "").contains("google.")
-                val statusBarDp = runCatching {
-                    val resId = appContext.resources.getIdentifier("status_bar_height", "dimen", "android")
-                    val px = if (resId > 0) appContext.resources.getDimensionPixelSize(resId) else 0
-                    (px / appContext.resources.displayMetrics.density).toInt().coerceIn(0, 56)
-                }.getOrDefault(0)
                 view.evaluateJavascript(
                     """
                     (function(){
@@ -588,18 +635,16 @@ class BrowserController(private val appContext: Context) {
                         m.content = '$schemeValue';
                         document.documentElement.style.colorScheme = '$schemeValue';
 
-                        if (!document.getElementById('vela-edge-inset') && $statusBarDp > 0) {
+                        if (!document.getElementById('vela-edge-inset')) {
                           var st = document.createElement('style');
                           st.id = 'vela-edge-inset';
-                          // position:relative + margin-top on body moves absolute top:0 children (like Google's top-left menu)
-                          // together with the header so everything stays 100% aligned below the status bar!
-                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { position: relative !important; margin-top: ${statusBarDp}px !important; padding-bottom: 88px !important; }';
+                          st.textContent = 'body { padding-bottom: 92px !important; }';
                           (document.head||document.documentElement).appendChild(st);
                         }
-                        if (!document.getElementById('vela-real-blur-top') && $statusBarDp > 0) {
+                        if (!document.getElementById('vela-real-blur-top')) {
                           var topBlur = document.createElement('div');
                           topBlur.id = 'vela-real-blur-top';
-                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:' + (${statusBarDp} + 20) + 'px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(16px) saturate(135%);-webkit-backdrop-filter:blur(16px) saturate(135%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);';
+                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:18px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);';
                           document.documentElement.appendChild(topBlur);
 
                           var botBlur = document.createElement('div');
@@ -860,6 +905,7 @@ class BrowserController(private val appContext: Context) {
         )
         tabs = tabs + newTab
         if (select) activeTabId = newTab.id
+        if (!isPrivate) persistSession()
         if (url.isNotBlank()) {
             navigate(url, newTab.id)
         }
@@ -873,6 +919,7 @@ class BrowserController(private val appContext: Context) {
             syncAppNightMode(settings, activeTab.isPrivate)
             readerArticle = null
             findInPageActive = false
+            persistSession()
         }
     }
 
@@ -931,6 +978,7 @@ class BrowserController(private val appContext: Context) {
                 undoCloseTab()
             }
         }
+        persistSession()
     }
 
     fun undoCloseTab() {
@@ -1229,6 +1277,7 @@ class BrowserController(private val appContext: Context) {
         }
         val activeGroupIds = tabs.mapNotNull { it.groupId }.toSet()
         tabGroups = tabGroups.filter { it.id in activeGroupIds }
+        persistSession()
         notify("Onglets regroupés")
     }
 
@@ -1236,17 +1285,20 @@ class BrowserController(private val appContext: Context) {
         tabGroups = tabGroups.map { g ->
             if (g.id == groupId) g.copy(name = name.ifBlank { g.name }, colorArgb = colorArgb) else g
         }
+        persistSession()
     }
 
     fun removeTabFromGroup(tabId: String) {
         tabs = tabs.map { if (it.id == tabId) it.copy(groupId = null) else it }
         val activeGroupIds = tabs.mapNotNull { it.groupId }.toSet()
         tabGroups = tabGroups.filter { it.id in activeGroupIds }
+        persistSession()
     }
 
     fun ungroupAll(groupId: String) {
         tabs = tabs.map { if (it.groupId == groupId) it.copy(groupId = null) else it }
         tabGroups = tabGroups.filterNot { it.id == groupId }
+        persistSession()
         notify("Groupe dissous")
     }
 
@@ -1400,6 +1452,7 @@ class BrowserController(private val appContext: Context) {
     }
 
     fun dispose() {
+        persistSession()
         settingsStore.save(settings)
         audioPlayer.dispose()
         webViews.values.forEach { it.destroy() }

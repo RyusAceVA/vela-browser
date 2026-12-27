@@ -254,95 +254,101 @@ fun BrowserViewport(
 
     if (isFloating) {
         // Floating Pill mode:
-        // True 100% edge-to-edge (ZERO solid top bar!) + delicate top & bottom Progressive Edge Blur.
-        // Web pages get a clean CSS top inset equal to the status bar height so initial headers sit below the clock
-        // and dissolve smoothly under the top Progressive Edge Blur as you scroll!
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+        // Wrapped in Surface so LocalContentColor is ALWAYS cs.onSurface (crisp white in dark mode, never black!).
+        // Web pages sit cleanly below the status bar so fixed overlays (Google Search input, headers, menus) NEVER overlap the clock!
+        val isDarkUi = MaterialTheme.colorScheme.surface.red < 0.3f
+        val webTopBarBg = if (tab.isHome) MaterialTheme.colorScheme.surface
+        else if (isDarkUi) Color(0xFF1F1F1F) else Color.White
+
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = webTopBarBg,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            val homeTopPad = statusTop + if (isTopToolbar) 78.dp else 10.dp
-            val homeBottomPad = navBottom + if (!isTopToolbar) 88.dp else 14.dp
+            Box(modifier = Modifier.fillMaxSize()) {
+                val homeTopPad = statusTop + if (isTopToolbar) 78.dp else 10.dp
+                val homeBottomPad = navBottom + if (!isTopToolbar) 88.dp else 14.dp
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = statusTop + 62.dp) else Modifier),
-            ) {
-                ViewportContent(
-                    controller = controller,
-                    tab = tab,
-                    homeTopExtraPad = homeTopPad,
-                    homeBottomExtraPad = homeBottomPad,
-                    onOpenOmnibox = onOpenOmnibox,
-                    onNewPrivateTab = { onNewTab(true) },
-                    onOpenShield = onOpenShield,
-                    onOpenExtensions = onOpenExtensions,
-                    onOpenMenuCustomizer = onOpenMenuCustomizer,
-                    onOpenSettings = onOpenSettings,
-                )
-            }
-
-            // On Compose Home Page: soft tonal edge fade.
-            // On WebView pages: real GPU CSS backdrop-filter progressive blur is rendered inside Chromium (zero black/white gradient!).
-            if (tab.isHome) {
-                ExpressiveProgressiveEdgeBlur(
-                    edge = ExpressiveEdgePosition.TOP,
-                    height = statusTop + if (isTopToolbar) 68.dp else 20.dp,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-                if (!isTopToolbar) {
-                    ExpressiveProgressiveEdgeBlur(
-                        edge = ExpressiveEdgePosition.BOTTOM,
-                        height = navBottom + 80.dp,
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (!tab.isHome) Modifier.statusBarsPadding() else Modifier)
+                        .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = 62.dp) else Modifier),
+                ) {
+                    ViewportContent(
+                        controller = controller,
+                        tab = tab,
+                        homeTopExtraPad = homeTopPad,
+                        homeBottomExtraPad = homeBottomPad,
+                        onOpenOmnibox = onOpenOmnibox,
+                        onNewPrivateTab = { onNewTab(true) },
+                        onOpenShield = onOpenShield,
+                        onOpenExtensions = onOpenExtensions,
+                        onOpenMenuCustomizer = onOpenMenuCustomizer,
+                        onOpenSettings = onOpenSettings,
                     )
                 }
-            }
 
-            // Floating Audio Page Reader Bar (when active)
-            AnimatedVisibility(
-                visible = controller.audioPlayer.isVisible,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = if (!isTopToolbar) 76.dp else 12.dp),
-            ) {
-                AudioPlayerBar(controller = controller)
-            }
+                // On Compose Home Page: soft tonal edge fade.
+                // On WebView pages: real GPU CSS backdrop-filter progressive blur is rendered inside Chromium!
+                if (tab.isHome) {
+                    ExpressiveProgressiveEdgeBlur(
+                        edge = ExpressiveEdgePosition.TOP,
+                        height = statusTop + if (isTopToolbar) 68.dp else 20.dp,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                    if (!isTopToolbar) {
+                        ExpressiveProgressiveEdgeBlur(
+                            edge = ExpressiveEdgePosition.BOTTOM,
+                            height = navBottom + 80.dp,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                }
 
-            // Find in page bar
-            AnimatedVisibility(
-                visible = controller.findInPageActive,
-                enter = slideInVertically() + fadeIn(),
-                exit = slideOutVertically() + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = if (isTopToolbar) 74.dp else 8.dp, start = 12.dp, end = 12.dp),
-            ) {
-                FindInPageBar(controller = controller)
-            }
+                // Floating Audio Page Reader Bar (when active)
+                AnimatedVisibility(
+                    visible = controller.audioPlayer.isVisible,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = if (!isTopToolbar) 76.dp else 12.dp),
+                ) {
+                    AudioPlayerBar(controller = controller)
+                }
 
-            // Floating Pill Toolbar
-            ExpressiveBrowserToolbar(
-                controller = controller,
-                tab = tab,
-                isTop = isTopToolbar,
-                isFloating = true,
-                onOpenOmnibox = onOpenOmnibox,
-                onNewTab = onNewTab,
-                onOpenTabs = {
-                    controller.captureTabPreview()
-                    onOpenTabs()
-                },
-                onOpenMainMenu = onOpenMainMenu,
-                onOpenShield = onOpenShield,
-                modifier = Modifier.align(if (isTopToolbar) Alignment.TopCenter else Alignment.BottomCenter),
-            )
+                // Find in page bar
+                AnimatedVisibility(
+                    visible = controller.findInPageActive,
+                    enter = slideInVertically() + fadeIn(),
+                    exit = slideOutVertically() + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = if (isTopToolbar) 74.dp else 8.dp, start = 12.dp, end = 12.dp),
+                ) {
+                    FindInPageBar(controller = controller)
+                }
+
+                // Floating Pill Toolbar
+                ExpressiveBrowserToolbar(
+                    controller = controller,
+                    tab = tab,
+                    isTop = isTopToolbar,
+                    isFloating = true,
+                    onOpenOmnibox = onOpenOmnibox,
+                    onNewTab = onNewTab,
+                    onOpenTabs = {
+                        controller.captureTabPreview()
+                        onOpenTabs()
+                    },
+                    onOpenMainMenu = onOpenMainMenu,
+                    onOpenShield = onOpenShield,
+                    modifier = Modifier.align(if (isTopToolbar) Alignment.TopCenter else Alignment.BottomCenter),
+                )
+            }
         }
     } else {
         // Docked mode: classic edge-to-edge bar + Progressive Edge Blur on Home/scroll content
@@ -539,6 +545,7 @@ private fun ExpressiveBrowserToolbar(
         modifier = outerMod,
         shape = if (isFloating) ExpressiveShapes.Pill else RoundedCornerShape(0.dp),
         color = barContainerColor,
+        contentColor = if (isPrivate) cs.onTertiaryContainer else cs.onSurface,
         shadowElevation = if (isFloating) 8.dp else 0.dp,
         border = if (isFloating) BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.55f)) else null,
     ) {
@@ -712,6 +719,7 @@ private fun ExpressiveBrowserToolbar(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = "Nouvel onglet",
+                        tint = if (isPrivate) cs.onTertiaryContainer else cs.onSurface,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -753,6 +761,7 @@ private fun ExpressiveBrowserToolbar(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Menu",
+                        tint = if (isPrivate) cs.onTertiaryContainer else cs.onSurface,
                         modifier = Modifier.size(21.dp),
                     )
                 }
