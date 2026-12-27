@@ -395,11 +395,13 @@ class BrowserController(private val appContext: Context) {
     }
 
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
-        val updated = transform(settings)
-        val webViewRelevantChanged = updated.textZoom != settings.textZoom ||
-            updated.forceDarkWebPages != settings.forceDarkWebPages ||
-            updated.colorMode != settings.colorMode ||
-            updated.blockThirdPartyCookies != settings.blockThirdPartyCookies
+        val prev = settings
+        val updated = transform(prev)
+        val colorOrDarkChanged = updated.colorMode != prev.colorMode ||
+            updated.forceDarkWebPages != prev.forceDarkWebPages
+        val webViewRelevantChanged = updated.textZoom != prev.textZoom ||
+            colorOrDarkChanged ||
+            updated.blockThirdPartyCookies != prev.blockThirdPartyCookies
         settings = updated
         settingsSnapshot = updated
         settingsStore.save(updated)
@@ -408,11 +410,25 @@ class BrowserController(private val appContext: Context) {
             webViews.forEach { (id, wv) ->
                 val isPriv = tabs.firstOrNull { it.id == id }?.isPrivate ?: false
                 applySettingsToWebView(wv, updated, isPrivate = isPriv)
-                if (updated.colorMode != settings.colorMode || updated.forceDarkWebPages != settings.forceDarkWebPages) {
-                    wv.reload()
+                if (colorOrDarkChanged) {
+                    val currentUrl = tabUrls[id] ?: wv.url
+                    injectGoogleOledScript(wv, isGoogleOledActive(updated, isPriv, currentUrl))
+                    val targetUrl = currentUrl?.let { applyGoogleColorSchemeParam(it, isPriv) }
+                    if (!targetUrl.isNullOrBlank() && targetUrl != currentUrl) {
+                        wv.loadUrl(targetUrl, buildPrivacyHeaders(isPriv))
+                    } else if (!currentUrl.isNullOrBlank()) {
+                        wv.reload()
+                    }
                 }
             }
         }
+    }
+
+    private fun isGoogleOledActive(s: BrowserSettings, isPrivate: Boolean, url: String?): Boolean {
+        if (isPrivate) return false
+        if (s.colorMode != ExpressiveColorMode.OLED) return false
+        val host = AdBlockEngine.extractHost(url) ?: return false
+        return host.contains("google.")
     }
 
     private fun isEffectiveDarkTheme(s: BrowserSettings, isPrivate: Boolean): Boolean {
@@ -597,6 +613,11 @@ class BrowserController(private val appContext: Context) {
                 }
                 // Inject GPC & DOCUMENT_START extensions immediately
                 injectScriptsForPage(view, safeUrl, RunAt.DOCUMENT_START)
+                // Instant pure-black canvas on Google when browser theme is OLED (prevents grey flash)
+                val tabObj = tabs.firstOrNull { it.id == tabId }
+                if (isGoogleOledActive(settingsSnapshot, tabObj?.isPrivate == true, safeUrl)) {
+                    injectGoogleOledScript(view, enable = true)
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -680,6 +701,12 @@ class BrowserController(private val appContext: Context) {
                     null,
                 )
 
+                // Pure OLED black theme for Google Search ONLY when browser colorMode == OLED
+                injectGoogleOledScript(
+                    view,
+                    enable = isGoogleOledActive(settingsSnapshot, tabObj?.isPrivate == true, safeUrl),
+                )
+
                 // Inject cosmetic adblock CSS if site is not whitelisted
                 if (!AdBlockEngine.isWhitelisted(safeUrl, settingsSnapshot)) {
                     AdBlockEngine.buildCosmeticScript(settingsSnapshot)?.let { script ->
@@ -756,6 +783,107 @@ class BrowserController(private val appContext: Context) {
             val wantDark = s.forceDarkWebPages || isEffectiveDarkTheme(s, isPrivate)
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
         }
+        val bgColor = when {
+            !isPrivate && s.colorMode == ExpressiveColorMode.OLED -> android.graphics.Color.BLACK
+            s.forceDarkWebPages || isEffectiveDarkTheme(s, isPrivate) -> android.graphics.Color.parseColor("#1F1F1F")
+            else -> android.graphics.Color.WHITE
+        }
+        wv.setBackgroundColor(bgColor)
+    }
+
+    /**
+     * Turns Google Search pages (results, AI Overview, AI Mode, search overlay, headers & footers)
+     * into pure `#000000` OLED black — active ONLY when Vela's theme is set to OLED (never classic Dark).
+     */
+    private fun injectGoogleOledScript(view: WebView, enable: Boolean) {
+        if (!enable) {
+            view.evaluateJavascript(
+                """
+                (function(){
+                  try {
+                    var s = document.getElementById('vela-google-oled');
+                    if (s) s.remove();
+                    if (window.__velaOledObs) { window.__velaOledObs.disconnect(); window.__velaOledObs = null; }
+                  } catch(e){}
+                })();
+                """.trimIndent(),
+                null,
+            )
+            return
+        }
+        view.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var css = [
+                  'html, body, #main, #cnt, #rcnt, #center_col, #search, #rso, #topstuff, #botstuff,',
+                  '#appbar, #hdtb, #sfcnt, #fbar, header, footer, main, .sfbg, .minidiv,',
+                  '[role="main"], [role="banner"], [role="contentinfo"] {',
+                  '  background-color: #000000 !important;',
+                  '}',
+                  ':root, html, body {',
+                  '  --XHUGZc: #000000 !important;',
+                  '  --m3c2: #000000 !important;',
+                  '  --m3c5: #000000 !important;',
+                  '  --m3c6: #0a0a0a !important;',
+                  '  --m3c7: #121212 !important;',
+                  '}',
+                  '[data-vela-oled="bg"] { background-color: #000000 !important; }',
+                  '[data-vela-oled="elev"] { background-color: #141414 !important; }'
+                ].join('\n');
+
+                var styleEl = document.getElementById('vela-google-oled');
+                if (!styleEl) {
+                  styleEl = document.createElement('style');
+                  styleEl.id = 'vela-google-oled';
+                  (document.head || document.documentElement).appendChild(styleEl);
+                }
+                if (styleEl.textContent !== css) styleEl.textContent = css;
+
+                function paintOled(root) {
+                  if (!root || !root.querySelectorAll) return;
+                  var nodes = root.querySelectorAll('div, section, header, footer, nav, main, article, aside, form, ul, li');
+                  var limit = Math.min(nodes.length, 650);
+                  for (var i = 0; i < limit; i++) {
+                    var el = nodes[i];
+                    if (el.id === 'vela-real-blur-top' || el.id === 'vela-real-blur-bottom') continue;
+                    var bg = getComputedStyle(el).backgroundColor;
+                    if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgb(0, 0, 0)') continue;
+                    var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
+                    if (!m) continue;
+                    if (m[4] !== undefined && parseFloat(m[4]) < 0.85) continue;
+                    var r = +m[1], g = +m[2], b = +m[3];
+                    var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+                    // Neutral Google dark grey surfaces only (preserve all brand/accent colors)
+                    if (maxC - minC <= 14) {
+                      if (maxC >= 10 && maxC <= 40) {
+                        el.setAttribute('data-vela-oled', 'bg');
+                      } else if (maxC >= 41 && maxC <= 56) {
+                        el.setAttribute('data-vela-oled', 'elev');
+                      }
+                    }
+                  }
+                }
+
+                if (document.body) {
+                  paintOled(document);
+                  if (!window.__velaOledObs) {
+                    var timer = null;
+                    window.__velaOledObs = new MutationObserver(function() {
+                      if (timer) return;
+                      timer = setTimeout(function() {
+                        timer = null;
+                        paintOled(document);
+                      }, 120);
+                    });
+                    window.__velaOledObs.observe(document.body, { childList: true, subtree: true });
+                  }
+                }
+              } catch(e){}
+            })();
+            """.trimIndent(),
+            null,
+        )
     }
 
     private fun buildPrivacyHeaders(isPrivate: Boolean = activeTab.isPrivate): Map<String, String> {

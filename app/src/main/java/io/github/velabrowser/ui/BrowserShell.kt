@@ -127,6 +127,7 @@ import io.github.expressivekit.haptics.HapticFeedbackKind
 import io.github.expressivekit.haptics.LocalExpressiveHaptics
 import io.github.expressivekit.motion.LocalExpressiveMotionConfig
 import io.github.expressivekit.motion.MorphingShapeContainer
+import io.github.expressivekit.theme.ExpressiveColorMode
 import io.github.expressivekit.tokens.ExpressiveShapes
 import io.github.expressivekit.tokens.LocalWindowWidthClass
 import kotlinx.coroutines.delay
@@ -257,8 +258,13 @@ fun BrowserViewport(
         // Wrapped in Surface so LocalContentColor is ALWAYS cs.onSurface (crisp white in dark mode, never black!).
         // Web pages sit cleanly below the status bar so fixed overlays (Google Search input, headers, menus) NEVER overlap the clock!
         val isDarkUi = MaterialTheme.colorScheme.surface.red < 0.3f
-        val webTopBarBg = if (tab.isHome) MaterialTheme.colorScheme.surface
-        else if (isDarkUi) Color(0xFF1F1F1F) else Color.White
+        val isOledMode = controller.settings.colorMode == ExpressiveColorMode.OLED && !tab.isPrivate
+        val webTopBarBg = when {
+            tab.isHome -> MaterialTheme.colorScheme.surface
+            isOledMode -> Color.Black
+            isDarkUi -> Color(0xFF1F1F1F)
+            else -> Color.White
+        }
 
         Surface(
             modifier = modifier.fillMaxSize(),
