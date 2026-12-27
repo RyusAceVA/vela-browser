@@ -254,8 +254,9 @@ fun BrowserViewport(
 
     if (isFloating) {
         // Floating Pill mode:
-        // - Home Page scrolls truly edge-to-edge behind top & bottom Progressive Edge Blur.
-        // - Web pages start cleanly BELOW the status bar so site headers (e.g. Google Search) are NEVER obscured!
+        // True 100% edge-to-edge (ZERO solid top bar!) + delicate top & bottom Progressive Edge Blur.
+        // Web pages get a clean CSS top inset equal to the status bar height so initial headers sit below the clock
+        // and dissolve smoothly under the top Progressive Edge Blur as you scroll!
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -267,8 +268,7 @@ fun BrowserViewport(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (!tab.isHome) Modifier.statusBarsPadding() else Modifier)
-                    .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = 68.dp) else Modifier),
+                    .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = statusTop + 62.dp) else Modifier),
             ) {
                 ViewportContent(
                     controller = controller,
@@ -284,14 +284,12 @@ fun BrowserViewport(
                 )
             }
 
-            // Progressive Edge Blur: top only on Home or Top toolbar (never darkens webpage headers!)
-            if (tab.isHome || isTopToolbar) {
-                ExpressiveProgressiveEdgeBlur(
-                    edge = ExpressiveEdgePosition.TOP,
-                    height = statusTop + if (isTopToolbar) 78.dp else 28.dp,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
-            }
+            // Delicate top Progressive Edge Blur (covers status bar + soft 14dp fade, zero solid bar!)
+            ExpressiveProgressiveEdgeBlur(
+                edge = ExpressiveEdgePosition.TOP,
+                height = statusTop + if (isTopToolbar) 72.dp else 16.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
             if (!isTopToolbar) {
                 ExpressiveProgressiveEdgeBlur(
                     edge = ExpressiveEdgePosition.BOTTOM,

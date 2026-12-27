@@ -2,6 +2,7 @@ package io.github.velabrowser.engine
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -180,6 +181,7 @@ class BrowserController(private val appContext: Context) {
     private val webViews = mutableMapOf<String, WebView>()
 
     init {
+        syncAppNightMode(settings, isPrivate = false)
         // Pre-warm Chromium Blink/V8 engine right after first frame so first search is instant!
         mainHandler.postDelayed({
             runCatching { getOrCreateWebView(activeTab) }
@@ -188,6 +190,28 @@ class BrowserController(private val appContext: Context) {
         mainHandler.postDelayed({
             checkForUpdates(userInitiated = false)
         }, 2500L)
+    }
+
+    /**
+     * Synchronizes Android's application-level Night Mode (API 31+) so Chromium WebView
+     * sends the exact native `prefers-color-scheme: dark/light` to Google Search and all websites,
+     * regardless of whether the device system theme is light or dark!
+     */
+    fun syncAppNightMode(s: BrowserSettings = settings, isPrivate: Boolean = activeTab.isPrivate) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                val uiModeManager = appContext.getSystemService(UiModeManager::class.java) ?: return
+                val targetMode = when {
+                    isPrivate -> UiModeManager.MODE_NIGHT_YES
+                    s.colorMode == ExpressiveColorMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                    s.colorMode == ExpressiveColorMode.DARK ||
+                        s.colorMode == ExpressiveColorMode.DUSK ||
+                        s.colorMode == ExpressiveColorMode.OLED -> UiModeManager.MODE_NIGHT_YES
+                    else -> UiModeManager.MODE_NIGHT_AUTO
+                }
+                uiModeManager.setApplicationNightMode(targetMode)
+            }
+        }
     }
 
     fun dismissAvailableUpdate() {
@@ -241,9 +265,13 @@ class BrowserController(private val appContext: Context) {
         settingsSnapshot = updated
         settingsStore.save(updated)
         if (webViewRelevantChanged) {
+            syncAppNightMode(updated, activeTab.isPrivate)
             webViews.forEach { (id, wv) ->
                 val isPriv = tabs.firstOrNull { it.id == id }?.isPrivate ?: false
                 applySettingsToWebView(wv, updated, isPrivate = isPriv)
+                if (updated.colorMode != settings.colorMode || updated.forceDarkWebPages != settings.forceDarkWebPages) {
+                    wv.reload()
+                }
             }
         }
     }
@@ -445,25 +473,35 @@ class BrowserController(private val appContext: Context) {
                     recordHistory(pageTitle, safeUrl)
                 }
 
-                // Sync web page color-scheme with Vela dark theme (e.g. Google Search dark mode!)
+                // Sync web page color-scheme (light OR dark) with Vela's active theme + clean top inset so content starts below status bar!
                 val tabObj = tabs.firstOrNull { it.id == tabId }
                 val wantDark = settingsSnapshot.forceDarkWebPages ||
                     isEffectiveDarkTheme(settingsSnapshot, tabObj?.isPrivate == true)
-                if (wantDark) {
-                    view.evaluateJavascript(
-                        """
-                        (function(){
-                          try {
-                            var m = document.querySelector('meta[name="color-scheme"]');
-                            if (!m) { m = document.createElement('meta'); m.name = 'color-scheme'; (document.head||document.documentElement).appendChild(m); }
-                            m.content = 'dark';
-                            document.documentElement.style.colorScheme = 'dark';
-                          } catch(e){}
-                        })();
-                        """.trimIndent(),
-                        null,
-                    )
-                }
+                val schemeValue = if (wantDark) "dark" else "light"
+                val statusBarDp = runCatching {
+                    val resId = appContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+                    val px = if (resId > 0) appContext.resources.getDimensionPixelSize(resId) else 0
+                    (px / appContext.resources.displayMetrics.density).toInt().coerceIn(0, 56)
+                }.getOrDefault(0)
+                view.evaluateJavascript(
+                    """
+                    (function(){
+                      try {
+                        var m = document.querySelector('meta[name="color-scheme"]');
+                        if (!m) { m = document.createElement('meta'); m.name = 'color-scheme'; (document.head||document.documentElement).appendChild(m); }
+                        m.content = '$schemeValue';
+                        document.documentElement.style.colorScheme = '$schemeValue';
+                        if (!document.getElementById('vela-edge-inset') && $statusBarDp > 0) {
+                          var st = document.createElement('style');
+                          st.id = 'vela-edge-inset';
+                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { padding-top: ${statusBarDp}px !important; }';
+                          (document.head||document.documentElement).appendChild(st);
+                        }
+                      } catch(e){}
+                    })();
+                    """.trimIndent(),
+                    null,
+                )
 
                 // Inject cosmetic adblock CSS if site is not whitelisted
                 if (!AdBlockEngine.isWhitelisted(safeUrl, settingsSnapshot)) {
@@ -666,6 +704,7 @@ class BrowserController(private val appContext: Context) {
         if (tabs.any { it.id == tabId }) {
             captureTabPreview(activeTabId)
             activeTabId = tabId
+            syncAppNightMode(settings, activeTab.isPrivate)
             readerArticle = null
             findInPageActive = false
         }
