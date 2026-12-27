@@ -132,6 +132,13 @@ class MainActivity : ComponentActivity() {
         return super.onKeyShortcut(keyCode, event)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::controller.isInitialized) {
+            controller.resumePendingUpdateInstallIfPermitted()
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingIntent(intent)

@@ -123,6 +123,8 @@ class BrowserController(private val appContext: Context) {
     var checkingForUpdates by mutableStateOf(false)
         private set
 
+    private var pendingInstallApkUrl: String? = null
+
     var settings by mutableStateOf(settingsStore.load())
         private set
 
@@ -219,13 +221,22 @@ class BrowserController(private val appContext: Context) {
         availableUpdate = null
     }
 
+    fun resumePendingUpdateInstallIfPermitted() {
+        val url = pendingInstallApkUrl ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || appContext.packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkUrl = null
+            downloadAndInstallUpdateApk(url)
+        }
+    }
+
     /**
      * Downloads the release APK directly to app cache (following GitHub 302 redirects)
      * and launches Android's Package Installer automatically as soon as download finishes!
      */
     fun downloadAndInstallUpdateApk(apkUrl: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
-            notify("Autorisez l'installation depuis Vela, puis relancez la mise à jour")
+            pendingInstallApkUrl = apkUrl
+            notify("Autorisez l'installation depuis Vela — la mise à jour démarrera automatiquement au retour")
             runCatching {
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -235,6 +246,7 @@ class BrowserController(private val appContext: Context) {
             }
             return
         }
+        pendingInstallApkUrl = null
 
         notify("Téléchargement de la mise à jour…")
         ioExecutor.execute {
@@ -250,11 +262,11 @@ class BrowserController(private val appContext: Context) {
                     conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                         connectTimeout = 10000
                         readTimeout = 25000
-                        instanceFollowRedirects = true
+                        instanceFollowRedirects = false
                         setRequestProperty("User-Agent", "VelaBrowser/${io.github.velabrowser.BuildConfig.VERSION_NAME}")
                     }
                     val code = conn.responseCode
-                    if (code in 300..399 && redirects < 6) {
+                    if (code in 300..399 && redirects < 8) {
                         val loc = conn.getHeaderField("Location") ?: break
                         conn.disconnect()
                         currentUrl = loc
@@ -280,6 +292,7 @@ class BrowserController(private val appContext: Context) {
                     outFile,
                 )
                 mainHandler.post {
+                    notify("Lancement de l'installation…")
                     runCatching {
                         val installIntent = Intent(Intent.ACTION_VIEW).apply {
                             setDataAndType(apkUri, "application/vnd.android.package-archive")
@@ -478,8 +491,9 @@ class BrowserController(private val appContext: Context) {
                     if (settings.httpsUpgrade) {
                         processed = AdBlockEngine.upgradeHttpsIfNeeded(processed)
                     }
+                    processed = applyGoogleColorSchemeParam(processed, isPrivate)
                     if (processed != rawUrl) {
-                        view.loadUrl(processed, buildPrivacyHeaders())
+                        view.loadUrl(processed, buildPrivacyHeaders(isPrivate))
                         return true
                     }
                     return false
@@ -577,13 +591,15 @@ class BrowserController(private val appContext: Context) {
                         if (!document.getElementById('vela-edge-inset') && $statusBarDp > 0) {
                           var st = document.createElement('style');
                           st.id = 'vela-edge-inset';
-                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { padding-top: ${statusBarDp}px !important; padding-bottom: 88px !important; }';
+                          // position:relative + margin-top on body moves absolute top:0 children (like Google's top-left menu)
+                          // together with the header so everything stays 100% aligned below the status bar!
+                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { position: relative !important; margin-top: ${statusBarDp}px !important; padding-bottom: 88px !important; }';
                           (document.head||document.documentElement).appendChild(st);
                         }
                         if (!document.getElementById('vela-real-blur-top') && $statusBarDp > 0) {
                           var topBlur = document.createElement('div');
                           topBlur.id = 'vela-real-blur-top';
-                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:' + (${statusBarDp} + 22) + 'px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(16px) saturate(135%);-webkit-backdrop-filter:blur(16px) saturate(135%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);';
+                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:' + (${statusBarDp} + 20) + 'px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(16px) saturate(135%);-webkit-backdrop-filter:blur(16px) saturate(135%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);';
                           document.documentElement.appendChild(topBlur);
 
                           var botBlur = document.createElement('div');
@@ -613,9 +629,10 @@ class BrowserController(private val appContext: Context) {
                           darkStyle.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#121212!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
                           (document.head||document.documentElement).appendChild(darkStyle);
                         } else if (!wantDark && isGoogle && lum < 0.35) {
+                          // Pure white fallback if Google still served dark despite cs=0
                           var lightStyle = document.createElement('style');
                           lightStyle.id = 'vela-theme-sync';
-                          lightStyle.textContent = 'html{filter:invert(0.93) hue-rotate(180deg)!important;background:#ffffff!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
+                          lightStyle.textContent = 'html{filter:invert(1) hue-rotate(180deg) brightness(1.15) contrast(1.04)!important;background:#ffffff!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
                           (document.head||document.documentElement).appendChild(lightStyle);
                         }
                       } catch(e){}
@@ -777,10 +794,34 @@ class BrowserController(private val appContext: Context) {
         tabs = tabs.map { if (it.id == tabId) transform(it) else it }
     }
 
+    /**
+     * Appends Google's native server-side color scheme query parameter (`cs=0` Light / `cs=1` Dark)
+     * to Google Search URLs so Google renders true native pure-white or native dark HTML directly!
+     */
+    private fun applyGoogleColorSchemeParam(url: String, isPrivate: Boolean): String {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return url
+        val host = uri.host?.lowercase() ?: return url
+        val path = uri.path?.lowercase() ?: ""
+        if (!host.contains("google.") || !path.startsWith("/search")) return url
+        val wantDark = settings.forceDarkWebPages || isEffectiveDarkTheme(settings, isPrivate)
+        val desiredCs = if (wantDark) "1" else "0"
+        if (uri.getQueryParameter("cs") == desiredCs) return url
+
+        val builder = uri.buildUpon().clearQuery()
+        for (name in uri.queryParameterNames) {
+            if (name != "cs") {
+                uri.getQueryParameters(name).forEach { v -> builder.appendQueryParameter(name, v) }
+            }
+        }
+        builder.appendQueryParameter("cs", desiredCs)
+        return builder.build().toString()
+    }
+
     fun navigate(rawInput: String, tabId: String = activeTabId) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
 
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return
         var targetUrl = resolveInputToUrl(trimmed)
         if (settings.stripTrackingParams) {
             targetUrl = AdBlockEngine.stripTrackingParameters(targetUrl)
@@ -788,14 +829,14 @@ class BrowserController(private val appContext: Context) {
         if (settings.httpsUpgrade) {
             targetUrl = AdBlockEngine.upgradeHttpsIfNeeded(targetUrl)
         }
+        targetUrl = applyGoogleColorSchemeParam(targetUrl, tab.isPrivate)
 
-        val tab = tabs.firstOrNull { it.id == tabId } ?: return
         tabUrls[tabId] = targetUrl
         updateTab(tabId) {
             it.copy(url = targetUrl, title = AdBlockEngine.extractHost(targetUrl) ?: targetUrl, isLoading = true, progress = 10)
         }
         val wv = getOrCreateWebView(tab)
-        val headers = buildPrivacyHeaders()
+        val headers = buildPrivacyHeaders(tab.isPrivate)
         if (headers.isEmpty()) wv.loadUrl(targetUrl) else wv.loadUrl(targetUrl, headers)
     }
 
