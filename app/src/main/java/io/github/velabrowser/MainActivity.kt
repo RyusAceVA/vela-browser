@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +68,7 @@ import io.github.velabrowser.ui.SettingsScreen
 import io.github.velabrowser.ui.SettingsSection
 import io.github.velabrowser.ui.SneakPeekSheet
 import io.github.velabrowser.ui.TabsGridScreen
+import io.github.velabrowser.ui.UpdateAvailableSheet
 
 private enum class ActiveOverlayScreen {
     NONE,
@@ -178,8 +180,8 @@ private fun VelaBrowserApp(
     }
     val motionScheme = remember(motionConfig) { motionConfig.toMotionScheme() }
 
-    var activeScreen by remember { mutableStateOf(ActiveOverlayScreen.NONE) }
-    var settingsStartSection by remember { mutableStateOf(SettingsSection.HUB) }
+    var activeScreen by rememberSaveable { mutableStateOf(ActiveOverlayScreen.NONE) }
+    var settingsStartSection by rememberSaveable { mutableStateOf(SettingsSection.HUB) }
     var showMainMenu by remember { mutableStateOf(false) }
     var showShieldSheet by remember { mutableStateOf(false) }
     var librarySheetTab by remember { mutableStateOf<LibraryTab?>(null) }
@@ -384,30 +386,18 @@ private fun VelaBrowserApp(
                         }
 
                         controller.availableUpdate?.let { update ->
-                            AlertDialog(
-                                onDismissRequest = { controller.dismissAvailableUpdate() },
-                                title = { Text("${velaStrings.updateAvailableTitle} (${update.tagName})") },
-                                text = {
-                                    Text(
-                                        text = update.releaseNotes.ifBlank { update.title }.take(600),
-                                    )
+                            UpdateAvailableSheet(
+                                update = update,
+                                onInstall = {
+                                    val dl = update.apkDownloadUrl
+                                    if (dl != null) {
+                                        controller.downloadAndInstallUpdateApk(dl)
+                                    } else {
+                                        controller.createNewTab(url = update.releasePageUrl, select = true)
+                                    }
+                                    controller.dismissAvailableUpdate()
                                 },
-                                confirmButton = {
-                                    TextButton(
-                                        onClick = {
-                                            val dl = update.apkDownloadUrl
-                                            if (dl != null) {
-                                                controller.downloadAndInstallUpdateApk(dl)
-                                            } else {
-                                                controller.createNewTab(url = update.releasePageUrl, select = true)
-                                            }
-                                            controller.dismissAvailableUpdate()
-                                        },
-                                    ) { Text(velaStrings.downloadUpdate) }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { controller.dismissAvailableUpdate() }) { Text("Plus tard") }
-                                },
+                                onDismiss = { controller.dismissAvailableUpdate() },
                             )
                         }
                     }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -100,8 +101,145 @@ import io.github.velabrowser.data.MainMenuAction
 import io.github.velabrowser.engine.BrowserController
 import io.github.velabrowser.engine.ContextMenuRequest
 import io.github.velabrowser.engine.ContextMenuTargetType
+import io.github.velabrowser.i18n.LocalVelaStrings
 import io.github.velabrowser.privacy.AdBlockEngine
 import io.github.velabrowser.privacy.BlockCategory
+import io.github.velabrowser.update.AvailableUpdate
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun UpdateAvailableSheet(
+    update: AvailableUpdate,
+    onInstall: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val str = LocalVelaStrings.current
+    val cleanHighlights = remember(update.releaseNotes) {
+        update.releaseNotes
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("- ") || it.startsWith("* ") }
+            .map { line ->
+                line.removePrefix("- ")
+                    .removePrefix("* ")
+                    .replace("**", "")
+                    .replace("`", "")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .take(5)
+            .toList()
+    }
+
+    ExpressiveBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                MorphingShapeContainer(
+                    shapes = listOf(MaterialShapes.Cookie9Sided, MaterialShapes.Sunny),
+                    activeIndex = 0,
+                    size = 56.dp,
+                    containerColor = cs.primaryContainer,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = null,
+                        tint = cs.onPrimaryContainer,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = str.updateAvailableTitle,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
+                    Surface(
+                        shape = ExpressiveShapes.Pill,
+                        color = cs.secondaryContainer,
+                    ) {
+                        Text(
+                            text = "v${io.github.velabrowser.BuildConfig.VERSION_NAME} → ${update.tagName}",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = cs.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            if (cleanHighlights.isNotEmpty()) {
+                Surface(
+                    shape = ExpressiveShapes.HeroCard,
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        cleanHighlights.forEach { bullet ->
+                            val parts = bullet.split(":", limit = 2)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text("•", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
+                                Column(Modifier.weight(1f)) {
+                                    if (parts.size == 2) {
+                                        Text(
+                                            text = parts[0].trim(),
+                                            style = MaterialTheme.typography.titleSmallEmphasized,
+                                            color = cs.onSurface,
+                                        )
+                                        Text(
+                                            text = parts[1].trim(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = bullet,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.4f),
+                ) {
+                    Text("Plus tard")
+                }
+                ExpressiveCtaButton(
+                    text = str.downloadUpdate,
+                    icon = Icons.Rounded.Download,
+                    onClick = onInstall,
+                    modifier = Modifier.weight(0.6f),
+                )
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

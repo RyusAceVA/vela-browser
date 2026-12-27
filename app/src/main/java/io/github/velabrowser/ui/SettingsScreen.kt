@@ -60,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,7 +126,7 @@ fun SettingsScreen(
     val cs = MaterialTheme.colorScheme
     val str = LocalVelaStrings.current
     val haptics = LocalExpressiveHaptics.current
-    var currentPage by remember { mutableStateOf(initialSection) }
+    var currentPage by rememberSaveable { mutableStateOf(initialSection) }
     var isReorderingMenu by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showCustomBlocklistDialog by remember { mutableStateOf(false) }
