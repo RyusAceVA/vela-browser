@@ -1,0 +1,10 @@
+HSPLio/github/expressivekit/tokens/**;->**(**)**
+HSPLio/github/expressivekit/theme/**;->**(**)**
+HSPLio/github/expressivekit/motion/**;->**(**)**
+HSPLio/github/expressivekit/haptics/**;->**(**)**
+HSPLio/github/expressivekit/components/**;->**(**)**
+Lio/github/expressivekit/tokens/**;
+Lio/github/expressivekit/theme/**;
+Lio/github/expressivekit/motion/**;
+Lio/github/expressivekit/haptics/**;
+Lio/github/expressivekit/components/**;
