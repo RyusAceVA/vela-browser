@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -502,12 +503,17 @@ class BrowserController(private val appContext: Context) {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(tabId: String, isPrivate: Boolean): WebView {
-        val wv = WebView(appContext).apply {
+        val wv = WebView(MutableContextWrapper(appContext)).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            isFocusable = true
+            isFocusableInTouchMode = true
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             addJavascriptInterface(extensionBridge, "__velaBridge")
         }
 
@@ -641,12 +647,17 @@ class BrowserController(private val appContext: Context) {
                     persistSession()
                 }
 
-                // Luminance-verified theme sync + real GPU progressive blur (top edge sits cleanly below status bar!)
+                // Luminance-verified theme sync + lightweight top GPU blur (skipped on AI/chat pages for 120Hz animations!)
                 val tabObj = tabs.firstOrNull { it.id == tabId }
                 val wantDark = settingsSnapshot.forceDarkWebPages ||
                     isEffectiveDarkTheme(settingsSnapshot, tabObj?.isPrivate == true)
                 val schemeValue = if (wantDark) "dark" else "light"
-                val isGoogleHost = (AdBlockEngine.extractHost(safeUrl) ?: "").contains("google.")
+                val hostLower = (AdBlockEngine.extractHost(safeUrl) ?: "").lowercase()
+                val isGoogleHost = hostLower.contains("google.")
+                val isHeavyInteractiveAi = safeUrl.contains("udm=50") ||
+                    hostLower.contains("gemini.google.") ||
+                    hostLower.contains("chatgpt.com") ||
+                    hostLower.contains("claude.ai")
                 view.evaluateJavascript(
                     """
                     (function(){
@@ -656,16 +667,16 @@ class BrowserController(private val appContext: Context) {
                         m.content = '$schemeValue';
                         document.documentElement.style.colorScheme = '$schemeValue';
 
-                        if (!document.getElementById('vela-real-blur-top')) {
+                        var oldBot = document.getElementById('vela-real-blur-bottom');
+                        if (oldBot) oldBot.remove();
+                        var oldTop = document.getElementById('vela-real-blur-top');
+                        if ($isHeavyInteractiveAi) {
+                          if (oldTop) oldTop.remove();
+                        } else if (!oldTop) {
                           var topBlur = document.createElement('div');
                           topBlur.id = 'vela-real-blur-top';
-                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:18px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);';
+                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:14px;pointer-events:none;z-index:2147483646;will-change:transform;contain:strict;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);';
                           document.documentElement.appendChild(topBlur);
-
-                          var botBlur = document.createElement('div');
-                          botBlur.id = 'vela-real-blur-bottom';
-                          botBlur.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:20px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);';
-                          document.documentElement.appendChild(botBlur);
                         }
 
                         var oldTheme = document.getElementById('vela-theme-sync');
@@ -689,7 +700,6 @@ class BrowserController(private val appContext: Context) {
                           darkStyle.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#121212!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
                           (document.head||document.documentElement).appendChild(darkStyle);
                         } else if (!wantDark && isGoogle && lum < 0.35) {
-                          // Pure white fallback if Google still served dark despite cs=0
                           var lightStyle = document.createElement('style');
                           lightStyle.id = 'vela-theme-sync';
                           lightStyle.textContent = 'html{filter:invert(1) hue-rotate(180deg) brightness(1.15) contrast(1.04)!important;background:#ffffff!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
@@ -716,8 +726,6 @@ class BrowserController(private val appContext: Context) {
                 // Inject DOCUMENT_END & DOCUMENT_IDLE extensions
                 injectScriptsForPage(view, safeUrl, RunAt.DOCUMENT_END)
                 injectScriptsForPage(view, safeUrl, RunAt.DOCUMENT_IDLE)
-                // Capture preview after FCP/LCP settles so we never slow down page load
-                mainHandler.postDelayed({ captureTabPreview(tabId) }, 900L)
             }
         }
 
@@ -792,8 +800,9 @@ class BrowserController(private val appContext: Context) {
     }
 
     /**
-     * Turns Google Search pages (results, AI Overview, AI Mode, search overlay, cards, headers & footers)
-     * into 100% pure `#000000` OLED black — active ONLY when Vela's theme is set to OLED (never classic Dark).
+     * Pure GPU-native CSS OLED black (`#000000`) theme for Google Search — active ONLY when Vela's
+     * colorMode == OLED (never classic Dark). Zero MutationObserver & zero per-frame getComputedStyle
+     * so Gemini / Google AI Mode streaming animations stay buttery-smooth at 120Hz!
      */
     private fun injectGoogleOledScript(view: WebView, enable: Boolean) {
         if (!enable) {
@@ -804,7 +813,6 @@ class BrowserController(private val appContext: Context) {
                     var s = document.getElementById('vela-google-oled');
                     if (s) s.remove();
                     if (window.__velaOledObs) { window.__velaOledObs.disconnect(); window.__velaOledObs = null; }
-                    document.querySelectorAll('[data-vela-oled]').forEach(function(el){ el.removeAttribute('data-vela-oled'); });
                   } catch(e){}
                 })();
                 """.trimIndent(),
@@ -816,7 +824,33 @@ class BrowserController(private val appContext: Context) {
             """
             (function(){
               try {
+                if (window.__velaOledObs) { window.__velaOledObs.disconnect(); window.__velaOledObs = null; }
                 var css = [
+                  ':root, html, body {',
+                  '  --XHUGZc: #000000 !important;',
+                  '  --gS5jXb: #1a1a1a !important;',
+                  '  --m3c2: #000000 !important;',
+                  '  --m3c5: #000000 !important;',
+                  '  --m3c6: #000000 !important;',
+                  '  --m3c7: #0b0b0b !important;',
+                  '  --m3c10: #000000 !important;',
+                  '  --m3c11: #000000 !important;',
+                  '  --m3c12: #000000 !important;',
+                  '  --m3c15: #000000 !important;',
+                  '  --m3c16: #000000 !important;',
+                  '  --m3c17: #000000 !important;',
+                  '  --m3c22: #0b0b0b !important;',
+                  '  --gm3-sys-color-surface: #000000 !important;',
+                  '  --gm3-sys-color-surface-dim: #000000 !important;',
+                  '  --gm3-sys-color-surface-bright: #0a0a0a !important;',
+                  '  --gm3-sys-color-surface-container-lowest: #000000 !important;',
+                  '  --gm3-sys-color-surface-container-low: #000000 !important;',
+                  '  --gm3-sys-color-surface-container: #000000 !important;',
+                  '  --gm3-sys-color-surface-container-high: #0a0a0a !important;',
+                  '  --gm3-sys-color-surface-container-highest: #111111 !important;',
+                  '  --surface: #000000 !important;',
+                  '  --bg-color: #000000 !important;',
+                  '}',
                   'html, body, #main, #cnt, #rcnt, #center_col, #search, #rso, #topstuff, #botstuff,',
                   '#appbar, #hdtb, #sfcnt, #fbar, header, footer, main, nav, section, article, aside,',
                   '.sfbg, .minidiv, .Ww4FFb, .MjjYud, .mnr-c, .xpd, .kp-blk, .s8GCU,',
@@ -825,29 +859,7 @@ class BrowserController(private val appContext: Context) {
                   '[role="main"], [role="banner"], [role="contentinfo"], [role="navigation"], [role="dialog"], [role="listbox"] {',
                   '  background-color: #000000 !important;',
                   '}',
-                  ':root, html, body {',
-                  '  --XHUGZc: #000000 !important;',
-                  '  --gS5jXb: #1a1a1a !important;',
-                  '  --m3c2: #000000 !important;',
-                  '  --m3c5: #000000 !important;',
-                  '  --m3c6: #000000 !important;',
-                  '  --m3c7: #0a0a0a !important;',
-                  '  --m3c10: #000000 !important;',
-                  '  --m3c11: #000000 !important;',
-                  '  --m3c12: #000000 !important;',
-                  '  --m3c15: #000000 !important;',
-                  '  --m3c16: #000000 !important;',
-                  '  --m3c17: #000000 !important;',
-                  '  --m3c22: #0a0a0a !important;',
-                  '  --gm3-sys-color-surface: #000000 !important;',
-                  '  --gm3-sys-color-surface-container: #000000 !important;',
-                  '  --gm3-sys-color-surface-container-low: #000000 !important;',
-                  '  --gm3-sys-color-surface-container-high: #0a0a0a !important;',
-                  '  --gm3-sys-color-surface-container-highest: #101010 !important;',
-                  '}',
-                  '[data-vela-oled="bg"] { background-color: #000000 !important; }',
-                  '[data-vela-oled="pill"] { background-color: #0c0c0c !important; border-color: #242424 !important; }',
-                  '[data-vela-oled="grad"] { background-image: linear-gradient(to bottom, rgba(0,0,0,0), #000000) !important; }'
+                  '[data-vela-oled="bg"] { background-color: #000000 !important; }'
                 ].join('\n');
 
                 var styleEl = document.getElementById('vela-google-oled');
@@ -858,64 +870,32 @@ class BrowserController(private val appContext: Context) {
                 }
                 if (styleEl.textContent !== css) styleEl.textContent = css;
 
-                var SKIP = { SVG:1, PATH:1, IMG:1, VIDEO:1, CANVAS:1, PICTURE:1, SCRIPT:1, STYLE:1, LINK:1, META:1, BR:1, HR:1, IFRAME:1 };
-                var PILL_TAGS = { INPUT:1, TEXTAREA:1, BUTTON:1 };
-
-                function paintEl(el) {
-                  if (!el || el.nodeType !== 1 || SKIP[el.tagName]) return;
-                  if (el.id === 'vela-real-blur-top' || el.id === 'vela-real-blur-bottom') return;
-                  var cs = getComputedStyle(el);
-                  var bgImg = cs.backgroundImage;
-                  if (bgImg && bgImg.indexOf('gradient') !== -1 && (bgImg.indexOf('31, 31, 31') !== -1 || bgImg.indexOf('32, 33, 36') !== -1 || bgImg.indexOf('23, 23, 23') !== -1 || bgImg.indexOf('16, 18, 24') !== -1)) {
-                    el.setAttribute('data-vela-oled', 'grad');
-                    return;
-                  }
-                  var bg = cs.backgroundColor;
-                  if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgb(0, 0, 0)') return;
-                  var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
-                  if (!m) return;
-                  if (m[4] !== undefined && parseFloat(m[4]) < 0.7) return;
-                  var r = +m[1], g = +m[2], b = +m[3];
-                  var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
-                  // Convert ALL neutral dark-grey Google surfaces (up to #444444) while keeping colored accents intact
-                  if (maxC - minC <= 18 && maxC >= 8 && maxC <= 68) {
-                    var role = el.getAttribute('role') || '';
-                    var isInteractivePill = PILL_TAGS[el.tagName] || role === 'button' || role === 'combobox' || role === 'search' || (parseFloat(cs.borderRadius) >= 16 && el.offsetHeight > 0 && el.offsetHeight <= 62 && maxC >= 40);
-                    el.setAttribute('data-vela-oled', isInteractivePill ? 'pill' : 'bg');
-                  }
-                }
-
-                function paintTree(root) {
-                  if (!root) return;
-                  if (root.nodeType === 1) paintEl(root);
-                  if (!root.querySelectorAll) return;
-                  var all = root.querySelectorAll('*');
-                  for (var i = 0; i < all.length; i++) {
-                    paintEl(all[i]);
-                  }
-                }
-
-                if (document.body) {
-                  paintTree(document.body);
-                  if (!window.__velaOledObs) {
-                    var pending = [];
-                    var timer = null;
-                    window.__velaOledObs = new MutationObserver(function(muts) {
-                      for (var i = 0; i < muts.length; i++) {
-                        var added = muts[i].addedNodes;
-                        for (var j = 0; j < added.length; j++) {
-                          if (added[j].nodeType === 1) pending.push(added[j]);
+                // Single lightweight idle pass ONLY on standard search pages (never during AI Mode streaming!)
+                var isAiMode = location.href.indexOf('udm=50') !== -1 || location.hostname.indexOf('gemini.') !== -1;
+                if (!isAiMode && document.body && !document.body.__velaOledPainted) {
+                  document.body.__velaOledPainted = true;
+                  var runOnce = function() {
+                    try {
+                      var nodes = document.body.querySelectorAll('div[class], section, g-card, c-wiz');
+                      var max = Math.min(nodes.length, 450);
+                      for (var i = 0; i < max; i++) {
+                        var el = nodes[i];
+                        var bg = getComputedStyle(el).backgroundColor;
+                        if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)' || bg === 'rgb(0, 0, 0)') continue;
+                        var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+                        if (!m) continue;
+                        var r = +m[1], g = +m[2], b = +m[3];
+                        var maxC = Math.max(r, g, b), minC = Math.min(r, g, b);
+                        if (maxC - minC <= 14 && maxC >= 8 && maxC <= 46) {
+                          el.setAttribute('data-vela-oled', 'bg');
                         }
                       }
-                      if (!timer && pending.length > 0) {
-                        timer = setTimeout(function() {
-                          timer = null;
-                          var batch = pending.splice(0, pending.length);
-                          for (var k = 0; k < batch.length; k++) paintTree(batch[k]);
-                        }, 80);
-                      }
-                    });
-                    window.__velaOledObs.observe(document.body, { childList: true, subtree: true });
+                    } catch(e){}
+                  };
+                  if (window.requestIdleCallback) {
+                    requestIdleCallback(runOnce, { timeout: 600 });
+                  } else {
+                    setTimeout(runOnce, 250);
                   }
                 }
               } catch(e){}

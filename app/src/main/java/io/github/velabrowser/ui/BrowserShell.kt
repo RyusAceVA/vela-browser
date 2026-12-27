@@ -1,5 +1,6 @@
 package io.github.velabrowser.ui
 
+import android.content.MutableContextWrapper
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
@@ -483,14 +484,32 @@ private fun ViewportContent(
 
         else -> {
             AndroidView(
-                factory = { ctx -> FrameLayout(ctx) },
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                    }
+                },
                 update = { container ->
                     val targetWv = controller.getOrCreateWebView(tab)
+                    // Bind real Activity context so Android IME keyboard opens instantaneously on first tap!
+                    (targetWv.context as? MutableContextWrapper)?.baseContext = container.context
+                    targetWv.isFocusable = true
+                    targetWv.isFocusableInTouchMode = true
                     if (container.childCount != 1 || container.getChildAt(0) !== targetWv) {
                         (targetWv.parent as? ViewGroup)?.removeView(targetWv)
                         container.removeAllViews()
                         container.addView(targetWv)
+                        targetWv.requestFocus()
                     }
+                },
+                onRelease = { container ->
+                    val appCtx = container.context.applicationContext
+                    for (i in 0 until container.childCount) {
+                        (container.getChildAt(i).context as? MutableContextWrapper)?.baseContext = appCtx
+                    }
+                    container.removeAllViews()
                 },
                 modifier = Modifier.fillMaxSize(),
             )
