@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import io.github.expressivekit.theme.ExpressiveColorMode
 import io.github.velabrowser.data.BookmarkItem
 import io.github.velabrowser.data.BrowserDataStore
 import io.github.velabrowser.data.BrowserSettings
@@ -55,6 +57,8 @@ import io.github.velabrowser.extensions.VelaExtension
 import io.github.velabrowser.extensions.VelaExtensionBridge
 import io.github.velabrowser.privacy.AdBlockEngine
 import io.github.velabrowser.privacy.BlockCategory
+import io.github.velabrowser.update.AvailableUpdate
+import io.github.velabrowser.update.GitHubUpdateChecker
 import java.util.UUID
 
 @Immutable
@@ -109,6 +113,13 @@ class BrowserController(private val appContext: Context) {
     private val extensionRepo = ExtensionRepository(appContext)
     private val extensionBridge = VelaExtensionBridge(appContext)
     val faviconCache = FaviconCache(appContext)
+    val audioPlayer = PageAudioPlayer(appContext)
+
+    var availableUpdate by mutableStateOf<AvailableUpdate?>(null)
+        private set
+
+    var checkingForUpdates by mutableStateOf(false)
+        private set
 
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -173,6 +184,36 @@ class BrowserController(private val appContext: Context) {
         mainHandler.postDelayed({
             runCatching { getOrCreateWebView(activeTab) }
         }, 180L)
+        // Silent privacy-preserving check for newer GitHub Releases after startup settles
+        mainHandler.postDelayed({
+            checkForUpdates(userInitiated = false)
+        }, 2500L)
+    }
+
+    fun dismissAvailableUpdate() {
+        availableUpdate = null
+    }
+
+    fun checkForUpdates(userInitiated: Boolean = false) {
+        if (checkingForUpdates) return
+        checkingForUpdates = true
+        ioExecutor.execute {
+            val result = GitHubUpdateChecker.checkLatestSync()
+            mainHandler.post {
+                checkingForUpdates = false
+                result.onSuccess { update ->
+                    if (update != null) {
+                        availableUpdate = update
+                    } else if (userInitiated) {
+                        notify("Vela est déjà à jour (v${io.github.velabrowser.BuildConfig.VERSION_NAME})")
+                    }
+                }.onFailure {
+                    if (userInitiated) {
+                        notify("Impossible de vérifier les mises à jour")
+                    }
+                }
+            }
+        }
     }
 
     val activeTab: BrowserTab
@@ -194,6 +235,7 @@ class BrowserController(private val appContext: Context) {
         val updated = transform(settings)
         val webViewRelevantChanged = updated.textZoom != settings.textZoom ||
             updated.forceDarkWebPages != settings.forceDarkWebPages ||
+            updated.colorMode != settings.colorMode ||
             updated.blockThirdPartyCookies != settings.blockThirdPartyCookies
         settings = updated
         settingsSnapshot = updated
@@ -202,6 +244,18 @@ class BrowserController(private val appContext: Context) {
             webViews.forEach { (id, wv) ->
                 val isPriv = tabs.firstOrNull { it.id == id }?.isPrivate ?: false
                 applySettingsToWebView(wv, updated, isPrivate = isPriv)
+            }
+        }
+    }
+
+    private fun isEffectiveDarkTheme(s: BrowserSettings, isPrivate: Boolean): Boolean {
+        if (isPrivate) return true
+        return when (s.colorMode) {
+            ExpressiveColorMode.DARK, ExpressiveColorMode.DUSK, ExpressiveColorMode.OLED -> true
+            ExpressiveColorMode.LIGHT -> false
+            ExpressiveColorMode.SYSTEM -> {
+                val nightMask = appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightMask == Configuration.UI_MODE_NIGHT_YES
             }
         }
     }
@@ -391,6 +445,26 @@ class BrowserController(private val appContext: Context) {
                     recordHistory(pageTitle, safeUrl)
                 }
 
+                // Sync web page color-scheme with Vela dark theme (e.g. Google Search dark mode!)
+                val tabObj = tabs.firstOrNull { it.id == tabId }
+                val wantDark = settingsSnapshot.forceDarkWebPages ||
+                    isEffectiveDarkTheme(settingsSnapshot, tabObj?.isPrivate == true)
+                if (wantDark) {
+                    view.evaluateJavascript(
+                        """
+                        (function(){
+                          try {
+                            var m = document.querySelector('meta[name="color-scheme"]');
+                            if (!m) { m = document.createElement('meta'); m.name = 'color-scheme'; (document.head||document.documentElement).appendChild(m); }
+                            m.content = 'dark';
+                            document.documentElement.style.colorScheme = 'dark';
+                          } catch(e){}
+                        })();
+                        """.trimIndent(),
+                        null,
+                    )
+                }
+
                 // Inject cosmetic adblock CSS if site is not whitelisted
                 if (!AdBlockEngine.isWhitelisted(safeUrl, settingsSnapshot)) {
                     AdBlockEngine.buildCosmeticScript(settingsSnapshot)?.let { script ->
@@ -464,7 +538,8 @@ class BrowserController(private val appContext: Context) {
             setAcceptThirdPartyCookies(wv, !s.blockThirdPartyCookies && !isPrivate)
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, s.forceDarkWebPages)
+            val wantDark = s.forceDarkWebPages || isEffectiveDarkTheme(s, isPrivate)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, wantDark)
         }
     }
 
@@ -840,6 +915,40 @@ class BrowserController(private val appContext: Context) {
         webViews[activeTabId]?.clearMatches()
     }
 
+    // --- Audio Page Reader (On-device TTS) ---
+
+    fun startAudioReadingCurrentPage() {
+        val tab = activeTab
+        val wv = webViews[tab.id] ?: return
+        val js = """
+            (function(){
+              var root = document.querySelector('article') || document.querySelector('main') || document.body;
+              var nodes = root ? root.querySelectorAll('p, h1, h2, h3, li') : [];
+              var out = [];
+              for (var i = 0; i < nodes.length; i++) {
+                var t = (nodes[i].innerText || '').trim();
+                if (t.length > 30) out.push(t);
+                if (out.length >= 80) break;
+              }
+              return JSON.stringify(out);
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js) { raw ->
+            val parsed = runCatching {
+                val unquoted = org.json.JSONTokener(raw).nextValue() as? String ?: return@runCatching emptyList()
+                val arr = org.json.JSONArray(unquoted)
+                buildList {
+                    for (i in 0 until arr.length()) add(arr.optString(i))
+                }
+            }.getOrDefault(emptyList())
+            if (parsed.isEmpty()) {
+                notify("Aucun texte lisible trouvé sur cette page")
+            } else {
+                audioPlayer.startReading(tab.title, parsed)
+            }
+        }
+    }
+
     // --- Reader Mode ---
 
     fun extractReaderMode() {
@@ -1087,6 +1196,7 @@ class BrowserController(private val appContext: Context) {
 
     fun dispose() {
         settingsStore.save(settings)
+        audioPlayer.dispose()
         webViews.values.forEach { it.destroy() }
         webViews.clear()
     }

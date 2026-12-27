@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
@@ -139,12 +140,12 @@ fun SettingsScreen(
         SettingsSection.SYSTEM -> str.extensionsAndSystem
     }
     val headerSubtitle = when (currentPage) {
-        SettingsSection.HUB -> "Vela · 100 % local, zéro télémétrie"
-        SettingsSection.APPEARANCE -> "Thème, couleurs et disposition de la barre"
-        SettingsSection.MENUS -> "Épinglez, réordonnez ou masquez vos actions"
-        SettingsSection.GESTURES_SEARCH -> "Moteur de recherche et gestes tactiles"
-        SettingsSection.PRIVACY -> "Bloqueur de pubs, trackers et données"
-        SettingsSection.SYSTEM -> "Extensions, accueil et réinitialisation"
+        SettingsSection.HUB -> str.settingsTagline
+        SettingsSection.APPEARANCE -> str.appearanceSubtitle
+        SettingsSection.MENUS -> str.menusHubSubtitle
+        SettingsSection.GESTURES_SEARCH -> str.gesturesSubtitle
+        SettingsSection.PRIVACY -> "${s.totalBlockedAds + s.totalBlockedTrackers} ${str.blockedCountSuffix}"
+        SettingsSection.SYSTEM -> "v${io.github.velabrowser.BuildConfig.VERSION_NAME} · ${AppLanguage.fromCode(s.languageCode).nativeLabel}"
     }
 
     fun navigateBack() {
@@ -198,27 +199,27 @@ fun SettingsScreen(
                                         Triple(
                                             SettingsSection.APPEARANCE,
                                             Icons.Rounded.Palette,
-                                            str.appearanceAndBar to "${s.addressBarStyle.label} · ${s.toolbarPosition.label}",
+                                            str.appearanceAndBar to str.appearanceSubtitle,
                                         ),
                                         Triple(
                                             SettingsSection.MENUS,
                                             Icons.Rounded.Tune,
-                                            str.menusAndShortcuts to "⋮ · …",
+                                            str.menusAndShortcuts to str.menusHubSubtitle,
                                         ),
                                         Triple(
                                             SettingsSection.GESTURES_SEARCH,
                                             Icons.Rounded.Gesture,
-                                            str.gesturesAndSearch to s.searchEngine.label,
+                                            str.gesturesAndSearch to "${s.searchEngine.label} · ${str.gesturesSubtitle}",
                                         ),
                                         Triple(
                                             SettingsSection.PRIVACY,
                                             Icons.Rounded.Security,
-                                            str.privacyAndShield to "${s.totalBlockedAds + s.totalBlockedTrackers}",
+                                            str.privacyAndShield to "${s.totalBlockedAds + s.totalBlockedTrackers} ${str.blockedCountSuffix}",
                                         ),
                                         Triple(
                                             SettingsSection.SYSTEM,
                                             Icons.Rounded.Extension,
-                                            str.extensionsAndSystem to "${AppLanguage.fromCode(s.languageCode).nativeLabel} · ${controller.extensions.count { it.enabled }} ext.",
+                                            str.extensionsAndSystem to "${AppLanguage.fromCode(s.languageCode).nativeLabel} · v${io.github.velabrowser.BuildConfig.VERSION_NAME}",
                                         ),
                                     )
                                     Column {
@@ -289,7 +290,7 @@ fun SettingsScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         SegmentedListCard(
                                             index = 0,
-                                            count = 2,
+                                            count = 3,
                                             onClick = onOpenExtensions,
                                         ) {
                                             Row(
@@ -301,9 +302,9 @@ fun SettingsScreen(
                                             ) {
                                                 TonalIconBadge(icon = Icons.Rounded.Extension, accentColor = cs.primary)
                                                 Column(Modifier.weight(1f)) {
-                                                    Text("Gérer les extensions & userscripts", style = MaterialTheme.typography.titleSmallEmphasized)
+                                                    Text(str.extensions, style = MaterialTheme.typography.titleSmallEmphasized)
                                                     Text(
-                                                        "${controller.extensions.count { it.enabled }} actives · .zip / .crx / .user.js",
+                                                        "${controller.extensions.count { it.enabled }} ${str.extensionsActiveFormat} · .zip / .crx / .user.js",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = cs.onSurfaceVariant,
                                                     )
@@ -313,7 +314,31 @@ fun SettingsScreen(
                                         }
                                         SegmentedListCard(
                                             index = 1,
-                                            count = 2,
+                                            count = 3,
+                                            onClick = { controller.checkForUpdates(userInitiated = true) },
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            ) {
+                                                TonalIconBadge(icon = Icons.Rounded.SystemUpdate, accentColor = cs.primary)
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(str.checkForUpdates, style = MaterialTheme.typography.titleSmallEmphasized)
+                                                    Text(
+                                                        if (controller.checkingForUpdates) "GitHub Releases…" else "v${io.github.velabrowser.BuildConfig.VERSION_NAME} · github.com/RyusAceVA/vela-browser",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = cs.onSurfaceVariant,
+                                                    )
+                                                }
+                                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+                                            }
+                                        }
+                                        SegmentedListCard(
+                                            index = 2,
+                                            count = 3,
                                             onClick = {
                                                 controller.updateSettings { it.copy(onboardingCompleted = false) }
                                                 onBack()

@@ -64,14 +64,19 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -248,8 +253,9 @@ fun BrowserViewport(
     }
 
     if (isFloating) {
-        // True full-bleed Edge-to-Edge mode: zero solid bars!
-        // Content scrolls directly behind the status bar and floating pill, dissolved by Progressive Edge Blur.
+        // Floating Pill mode:
+        // - Home Page scrolls truly edge-to-edge behind top & bottom Progressive Edge Blur.
+        // - Web pages start cleanly BELOW the status bar so site headers (e.g. Google Search) are NEVER obscured!
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -258,7 +264,12 @@ fun BrowserViewport(
             val homeTopPad = statusTop + if (isTopToolbar) 78.dp else 10.dp
             val homeBottomPad = navBottom + if (!isTopToolbar) 88.dp else 14.dp
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (!tab.isHome) Modifier.statusBarsPadding() else Modifier)
+                    .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = 68.dp) else Modifier),
+            ) {
                 ViewportContent(
                     controller = controller,
                     tab = tab,
@@ -273,17 +284,34 @@ fun BrowserViewport(
                 )
             }
 
-            // Progressive Edge Blur at top & bottom (dissolves scrolling content cleanly behind status bar & floating pill)
-            ExpressiveProgressiveEdgeBlur(
-                edge = ExpressiveEdgePosition.TOP,
-                height = statusTop + if (isTopToolbar) 84.dp else 36.dp,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-            ExpressiveProgressiveEdgeBlur(
-                edge = ExpressiveEdgePosition.BOTTOM,
-                height = navBottom + if (!isTopToolbar) 96.dp else 36.dp,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
+            // Progressive Edge Blur: top only on Home or Top toolbar (never darkens webpage headers!)
+            if (tab.isHome || isTopToolbar) {
+                ExpressiveProgressiveEdgeBlur(
+                    edge = ExpressiveEdgePosition.TOP,
+                    height = statusTop + if (isTopToolbar) 78.dp else 28.dp,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+            if (!isTopToolbar) {
+                ExpressiveProgressiveEdgeBlur(
+                    edge = ExpressiveEdgePosition.BOTTOM,
+                    height = navBottom + 86.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+
+            // Floating Audio Page Reader Bar (when active)
+            AnimatedVisibility(
+                visible = controller.audioPlayer.isVisible,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = if (!isTopToolbar) 76.dp else 12.dp),
+            ) {
+                AudioPlayerBar(controller = controller)
+            }
 
             // Find in page bar
             AnimatedVisibility(
@@ -930,7 +958,7 @@ private fun ExpressiveHomePage(
                     HomeQuickTile(
                         icon = Icons.Rounded.VisibilityOff,
                         title = str.privateTab,
-                        subtitle = "Session",
+                        subtitle = str.privateTabSubtitle,
                         accent = cs.tertiary,
                         onClick = onNewPrivateTab,
                         modifier = Modifier.weight(1f),
@@ -938,7 +966,7 @@ private fun ExpressiveHomePage(
                     HomeQuickTile(
                         icon = Icons.Rounded.Extension,
                         title = str.extensions,
-                        subtitle = "$enabledExtCount",
+                        subtitle = "$enabledExtCount ${str.extensionsActiveFormat}",
                         accent = cs.primary,
                         onClick = onOpenExtensions,
                         modifier = Modifier.weight(1f),
@@ -951,7 +979,7 @@ private fun ExpressiveHomePage(
                     HomeQuickTile(
                         icon = Icons.Rounded.Tune,
                         title = str.menus,
-                        subtitle = "⋮ · …",
+                        subtitle = str.menusSubtitle,
                         accent = cs.secondary,
                         onClick = onOpenMenuCustomizer,
                         modifier = Modifier.weight(1f),
@@ -959,7 +987,7 @@ private fun ExpressiveHomePage(
                     HomeQuickTile(
                         icon = Icons.Rounded.Settings,
                         title = str.settings,
-                        subtitle = "M3E",
+                        subtitle = str.settingsSubtitle,
                         accent = cs.primary,
                         onClick = onOpenSettings,
                         modifier = Modifier.weight(1f),
@@ -1431,6 +1459,105 @@ fun OmniboxOverlay(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun AudioPlayerBar(controller: BrowserController) {
+    val cs = MaterialTheme.colorScheme
+    val player = controller.audioPlayer
+    val haptics = LocalExpressiveHaptics.current
+
+    Surface(
+        shape = ExpressiveShapes.HeroCard,
+        color = cs.primaryContainer,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.VolumeUp,
+                contentDescription = null,
+                tint = cs.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                Text(
+                    text = player.pageTitle.ifBlank { "Lecture audio" },
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = cs.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${player.currentIndex + 1} / ${player.totalParagraphs} · ${player.speed}x",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onPrimaryContainer.copy(alpha = 0.8f),
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.perform(HapticFeedbackKind.LIGHT)
+                    player.previousParagraph()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Précédent", tint = cs.onPrimaryContainer)
+            }
+            FilledTonalIconButton(
+                onClick = {
+                    haptics.perform(HapticFeedbackKind.SELECTION)
+                    player.togglePlayPause()
+                },
+                modifier = Modifier.size(38.dp),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    imageVector = if (player.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (player.isPlaying) "Pause" else "Lire",
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.perform(HapticFeedbackKind.LIGHT)
+                    player.nextParagraph()
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(Icons.Rounded.SkipNext, contentDescription = "Suivant", tint = cs.onPrimaryContainer)
+            }
+            Surface(
+                onClick = {
+                    haptics.perform(HapticFeedbackKind.SELECTION)
+                    player.cycleSpeed()
+                },
+                shape = ExpressiveShapes.Pill,
+                color = cs.surface.copy(alpha = 0.55f),
+            ) {
+                Text(
+                    text = "${player.speed}x",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            IconButton(
+                onClick = {
+                    haptics.perform(HapticFeedbackKind.LIGHT)
+                    player.stopAndHide()
+                },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Fermer le lecteur", tint = cs.onPrimaryContainer, modifier = Modifier.size(18.dp))
             }
         }
     }

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -329,6 +330,7 @@ fun MainMenuSheet(
             MainMenuAction.FIND_IN_PAGE -> if (!tab.isHome) controller.findInPageActive = true
             MainMenuAction.DESKTOP_MODE -> if (!tab.isHome) controller.toggleDesktopMode()
             MainMenuAction.READER_MODE -> if (!tab.isHome) controller.extractReaderMode()
+            MainMenuAction.LISTEN_PAGE -> if (!tab.isHome) controller.startAudioReadingCurrentPage()
             MainMenuAction.FORCE_DARK -> controller.updateSettings {
                 it.copy(forceDarkWebPages = !it.forceDarkWebPages)
             }
@@ -345,6 +347,7 @@ fun MainMenuSheet(
         MainMenuAction.FIND_IN_PAGE,
         MainMenuAction.DESKTOP_MODE,
         MainMenuAction.READER_MODE,
+        MainMenuAction.LISTEN_PAGE,
         MainMenuAction.SHARE,
         -> !tab.isHome
         else -> true
@@ -958,6 +961,7 @@ fun mainActionIcon(action: MainMenuAction): ImageVector = when (action) {
     MainMenuAction.FIND_IN_PAGE -> Icons.Rounded.FindInPage
     MainMenuAction.DESKTOP_MODE -> Icons.Rounded.DesktopWindows
     MainMenuAction.READER_MODE -> Icons.Rounded.MenuBook
+    MainMenuAction.LISTEN_PAGE -> Icons.Rounded.VolumeUp
     MainMenuAction.FORCE_DARK -> Icons.Rounded.DarkMode
     MainMenuAction.SHARE -> Icons.Rounded.Share
     MainMenuAction.SETTINGS -> Icons.Rounded.Settings
@@ -978,6 +982,7 @@ fun mainActionShortLabel(action: MainMenuAction): String = when (action) {
     MainMenuAction.FIND_IN_PAGE -> "Chercher"
     MainMenuAction.DESKTOP_MODE -> "PC"
     MainMenuAction.READER_MODE -> "Lecture"
+    MainMenuAction.LISTEN_PAGE -> "Écouter"
     MainMenuAction.FORCE_DARK -> "Sombre"
     MainMenuAction.SHARE -> "Partager"
     MainMenuAction.SETTINGS -> "Réglages"

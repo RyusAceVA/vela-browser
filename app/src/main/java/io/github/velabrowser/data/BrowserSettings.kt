@@ -97,6 +97,7 @@ enum class MainMenuAction(val id: String, val label: String) {
     FIND_IN_PAGE("find_in_page", "Rechercher dans la page"),
     DESKTOP_MODE("desktop_mode", "Version ordinateur"),
     READER_MODE("reader_mode", "Mode lecture"),
+    LISTEN_PAGE("listen_page", "Écouter la page"),
     FORCE_DARK("force_dark", "Mode sombre forcé"),
     SHARE("share", "Partager"),
     SETTINGS("settings", "Paramètres"),
