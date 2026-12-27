@@ -272,8 +272,14 @@ fun BrowserViewport(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (!tab.isHome) Modifier.statusBarsPadding() else Modifier)
-                        .then(if (!tab.isHome && isTopToolbar) Modifier.padding(top = 62.dp) else Modifier),
+                        .then(if (!tab.isHome) Modifier.statusBarsPadding().navigationBarsPadding().imePadding() else Modifier)
+                        .then(
+                            when {
+                                !tab.isHome && isTopToolbar -> Modifier.padding(top = 64.dp)
+                                !tab.isHome && !isTopToolbar -> Modifier.padding(bottom = 66.dp)
+                                else -> Modifier
+                            },
+                        ),
                 ) {
                     ViewportContent(
                         controller = controller,

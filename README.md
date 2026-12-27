@@ -10,11 +10,11 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B%20%7C%20120Hz%20M3E-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/RyusAceVA/vela-browser/releases/latest)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.4%20%2B%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](./app)
 [![Privacy](https://img.shields.io/badge/Telemetry-Zero-1F7A3E?style=for-the-badge)](#privacy-first-by-design)
-[![Download APK](https://img.shields.io/badge/Download-APK%20v1.1.5-B84C19?style=for-the-badge)](https://github.com/RyusAceVA/vela-browser/releases/latest)
+[![Download APK](https://img.shields.io/badge/Download-APK%20v1.1.6-B84C19?style=for-the-badge)](https://github.com/RyusAceVA/vela-browser/releases/latest)
 
 <br />
 
-**[Télécharger l'APK (GitHub Releases)](https://github.com/RyusAceVA/vela-browser/releases/latest)** · **[Téléchargement direct APK](./releases/vela-browser-v1.1.5.apk)** · **[Expressive Kit](https://github.com/RyusAceVA/expressive-kit)**
+**[Télécharger l'APK (GitHub Releases)](https://github.com/RyusAceVA/vela-browser/releases/latest)** · **[Téléchargement direct APK](./releases/vela-browser-v1.1.6.apk)** · **[Expressive Kit](https://github.com/RyusAceVA/expressive-kit)**
 
 </div>
 
@@ -86,7 +86,7 @@ Automatically matches your system language and supports live switching between *
 ## Install & Build
 
 ### Option 1 — Download the APK
-Download the R8-optimized Release APK directly from **[GitHub Releases](https://github.com/RyusAceVA/vela-browser/releases/latest)** or [`releases/vela-browser-v1.1.5.apk`](./releases/vela-browser-v1.1.5.apk).
+Download the R8-optimized Release APK directly from **[GitHub Releases](https://github.com/RyusAceVA/vela-browser/releases/latest)** or [`releases/vela-browser-v1.1.6.apk`](./releases/vela-browser-v1.1.6.apk).
 
 ### Option 2 — Build from Source
 The repository is 100% self-contained (vendored `expressive-kit` modules included under `vendor/expressive-kit/`):

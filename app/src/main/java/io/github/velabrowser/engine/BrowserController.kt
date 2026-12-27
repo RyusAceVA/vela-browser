@@ -635,12 +635,6 @@ class BrowserController(private val appContext: Context) {
                         m.content = '$schemeValue';
                         document.documentElement.style.colorScheme = '$schemeValue';
 
-                        if (!document.getElementById('vela-edge-inset')) {
-                          var st = document.createElement('style');
-                          st.id = 'vela-edge-inset';
-                          st.textContent = 'body { padding-bottom: 92px !important; }';
-                          (document.head||document.documentElement).appendChild(st);
-                        }
                         if (!document.getElementById('vela-real-blur-top')) {
                           var topBlur = document.createElement('div');
                           topBlur.id = 'vela-real-blur-top';
@@ -649,7 +643,7 @@ class BrowserController(private val appContext: Context) {
 
                           var botBlur = document.createElement('div');
                           botBlur.id = 'vela-real-blur-bottom';
-                          botBlur.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:96px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 55%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 55%,rgba(0,0,0,0) 100%);';
+                          botBlur.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:20px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(12px) saturate(130%);-webkit-backdrop-filter:blur(12px) saturate(130%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0) 100%);';
                           document.documentElement.appendChild(botBlur);
                         }
 
