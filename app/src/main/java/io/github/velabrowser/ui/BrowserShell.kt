@@ -284,18 +284,21 @@ fun BrowserViewport(
                 )
             }
 
-            // Delicate top Progressive Edge Blur (covers status bar + soft 14dp fade, zero solid bar!)
-            ExpressiveProgressiveEdgeBlur(
-                edge = ExpressiveEdgePosition.TOP,
-                height = statusTop + if (isTopToolbar) 72.dp else 16.dp,
-                modifier = Modifier.align(Alignment.TopCenter),
-            )
-            if (!isTopToolbar) {
+            // On Compose Home Page: soft tonal edge fade.
+            // On WebView pages: real GPU CSS backdrop-filter progressive blur is rendered inside Chromium (zero black/white gradient!).
+            if (tab.isHome) {
                 ExpressiveProgressiveEdgeBlur(
-                    edge = ExpressiveEdgePosition.BOTTOM,
-                    height = navBottom + 86.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    edge = ExpressiveEdgePosition.TOP,
+                    height = statusTop + if (isTopToolbar) 68.dp else 20.dp,
+                    modifier = Modifier.align(Alignment.TopCenter),
                 )
+                if (!isTopToolbar) {
+                    ExpressiveProgressiveEdgeBlur(
+                        edge = ExpressiveEdgePosition.BOTTOM,
+                        height = navBottom + 80.dp,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
 
             // Floating Audio Page Reader Bar (when active)
@@ -500,9 +503,9 @@ private fun ExpressiveBrowserToolbar(
     val favicon = controller.getFaviconFor(tab.url, tab.id)
 
     val barContainerColor = when {
-        isPrivate && isFloating -> cs.tertiaryContainer
-        isPrivate -> cs.tertiaryContainer.copy(alpha = 0.4f)
-        isFloating -> cs.surfaceContainerHigh
+        isPrivate && isFloating -> cs.tertiaryContainer.copy(alpha = 0.90f)
+        isPrivate -> cs.tertiaryContainer.copy(alpha = 0.45f)
+        isFloating -> cs.surfaceContainerHigh.copy(alpha = 0.90f)
         else -> cs.surfaceContainer
     }
 

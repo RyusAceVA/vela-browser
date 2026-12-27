@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Base64
 import android.view.View
 import android.view.ViewGroup
@@ -216,6 +217,85 @@ class BrowserController(private val appContext: Context) {
 
     fun dismissAvailableUpdate() {
         availableUpdate = null
+    }
+
+    /**
+     * Downloads the release APK directly to app cache (following GitHub 302 redirects)
+     * and launches Android's Package Installer automatically as soon as download finishes!
+     */
+    fun downloadAndInstallUpdateApk(apkUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+            notify("Autorisez l'installation depuis Vela, puis relancez la mise à jour")
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${appContext.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(permIntent)
+            }
+            return
+        }
+
+        notify("Téléchargement de la mise à jour…")
+        ioExecutor.execute {
+            runCatching {
+                val dir = File(appContext.cacheDir, "apk_updates").apply { mkdirs() }
+                val outFile = File(dir, "vela-update.apk")
+                if (outFile.exists()) outFile.delete()
+
+                var currentUrl = apkUrl
+                var redirects = 0
+                var conn: HttpURLConnection
+                while (true) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 10000
+                        readTimeout = 25000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "VelaBrowser/${io.github.velabrowser.BuildConfig.VERSION_NAME}")
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399 && redirects < 6) {
+                        val loc = conn.getHeaderField("Location") ?: break
+                        conn.disconnect()
+                        currentUrl = loc
+                        redirects++
+                    } else {
+                        break
+                    }
+                }
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    error("HTTP ${conn.responseCode}")
+                }
+                conn.inputStream.use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                conn.disconnect()
+
+                val apkUri = FileProvider.getUriForFile(
+                    appContext,
+                    "${appContext.packageName}.fileprovider",
+                    outFile,
+                )
+                mainHandler.post {
+                    runCatching {
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(apkUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        appContext.startActivity(installIntent)
+                    }.onFailure {
+                        notify("Impossible de lancer l'installateur Android")
+                    }
+                }
+            }.onFailure {
+                mainHandler.post {
+                    notify("Échec du téléchargement de la mise à jour")
+                }
+            }
+        }
     }
 
     fun checkForUpdates(userInitiated: Boolean = false) {
@@ -473,11 +553,13 @@ class BrowserController(private val appContext: Context) {
                     recordHistory(pageTitle, safeUrl)
                 }
 
-                // Sync web page color-scheme (light OR dark) with Vela's active theme + clean top inset so content starts below status bar!
+                // Luminance-verified theme sync: guarantees Light Vela -> Light Google & Dark Vela -> Dark Google,
+                // never double-inverting and never conflicting with device or Google account theme!
                 val tabObj = tabs.firstOrNull { it.id == tabId }
                 val wantDark = settingsSnapshot.forceDarkWebPages ||
                     isEffectiveDarkTheme(settingsSnapshot, tabObj?.isPrivate == true)
                 val schemeValue = if (wantDark) "dark" else "light"
+                val isGoogleHost = (AdBlockEngine.extractHost(safeUrl) ?: "").contains("google.")
                 val statusBarDp = runCatching {
                     val resId = appContext.resources.getIdentifier("status_bar_height", "dimen", "android")
                     val px = if (resId > 0) appContext.resources.getDimensionPixelSize(resId) else 0
@@ -491,11 +573,50 @@ class BrowserController(private val appContext: Context) {
                         if (!m) { m = document.createElement('meta'); m.name = 'color-scheme'; (document.head||document.documentElement).appendChild(m); }
                         m.content = '$schemeValue';
                         document.documentElement.style.colorScheme = '$schemeValue';
+
                         if (!document.getElementById('vela-edge-inset') && $statusBarDp > 0) {
                           var st = document.createElement('style');
                           st.id = 'vela-edge-inset';
-                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { padding-top: ${statusBarDp}px !important; }';
+                          st.textContent = 'html { scroll-padding-top: ${statusBarDp}px; } body { padding-top: ${statusBarDp}px !important; padding-bottom: 88px !important; }';
                           (document.head||document.documentElement).appendChild(st);
+                        }
+                        if (!document.getElementById('vela-real-blur-top') && $statusBarDp > 0) {
+                          var topBlur = document.createElement('div');
+                          topBlur.id = 'vela-real-blur-top';
+                          topBlur.style.cssText = 'position:fixed;top:0;left:0;right:0;height:' + (${statusBarDp} + 22) + 'px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(16px) saturate(135%);-webkit-backdrop-filter:blur(16px) saturate(135%);-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to bottom,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 50%,rgba(0,0,0,0) 100%);';
+                          document.documentElement.appendChild(topBlur);
+
+                          var botBlur = document.createElement('div');
+                          botBlur.id = 'vela-real-blur-bottom';
+                          botBlur.style.cssText = 'position:fixed;bottom:0;left:0;right:0;height:96px;pointer-events:none;z-index:2147483646;backdrop-filter:blur(18px) saturate(135%);-webkit-backdrop-filter:blur(18px) saturate(135%);-webkit-mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 55%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(to top,rgba(0,0,0,1) 0%,rgba(0,0,0,0.85) 55%,rgba(0,0,0,0) 100%);';
+                          document.documentElement.appendChild(botBlur);
+                        }
+
+                        var oldTheme = document.getElementById('vela-theme-sync');
+                        if (oldTheme) oldTheme.remove();
+
+                        function parseLum(bg) {
+                          if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') return null;
+                          var match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+                          if (!match) return null;
+                          return (0.299 * (+match[1]) + 0.587 * (+match[2]) + 0.114 * (+match[3])) / 255.0;
+                        }
+                        var lum = parseLum(getComputedStyle(document.body || document.documentElement).backgroundColor);
+                        if (lum === null) lum = parseLum(getComputedStyle(document.documentElement).backgroundColor);
+                        if (lum === null) lum = 1.0;
+
+                        var wantDark = $wantDark;
+                        var isGoogle = $isGoogleHost;
+                        if (wantDark && lum > 0.55) {
+                          var darkStyle = document.createElement('style');
+                          darkStyle.id = 'vela-theme-sync';
+                          darkStyle.textContent = 'html{filter:invert(0.92) hue-rotate(180deg)!important;background:#121212!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
+                          (document.head||document.documentElement).appendChild(darkStyle);
+                        } else if (!wantDark && isGoogle && lum < 0.35) {
+                          var lightStyle = document.createElement('style');
+                          lightStyle.id = 'vela-theme-sync';
+                          lightStyle.textContent = 'html{filter:invert(0.93) hue-rotate(180deg)!important;background:#ffffff!important;}img,video,picture,svg,canvas,iframe{filter:invert(1) hue-rotate(180deg)!important;}';
+                          (document.head||document.documentElement).appendChild(lightStyle);
                         }
                       } catch(e){}
                     })();
@@ -581,12 +702,16 @@ class BrowserController(private val appContext: Context) {
         }
     }
 
-    private fun buildPrivacyHeaders(): Map<String, String> =
+    private fun buildPrivacyHeaders(isPrivate: Boolean = activeTab.isPrivate): Map<String, String> {
+        val headers = mutableMapOf<String, String>()
+        val wantDark = settings.forceDarkWebPages || isEffectiveDarkTheme(settings, isPrivate)
+        headers["Sec-CH-Prefers-Color-Scheme"] = if (wantDark) "dark" else "light"
         if (settings.sendGpcAndDnt) {
-            mapOf("DNT" to "1", "Sec-GPC" to "1")
-        } else {
-            emptyMap()
+            headers["DNT"] = "1"
+            headers["Sec-GPC"] = "1"
         }
+        return headers
+    }
 
     private fun injectScriptsForPage(view: WebView, url: String, runAt: RunAt) {
         if (runAt == RunAt.DOCUMENT_START && settings.sendGpcAndDnt) {

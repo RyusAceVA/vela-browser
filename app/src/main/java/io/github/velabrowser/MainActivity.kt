@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         controller = BrowserController(applicationContext)
+        controller.syncAppNightMode()
         handleIncomingIntent(intent)
 
         setContent {
@@ -389,7 +390,7 @@ private fun VelaBrowserApp(
                                         onClick = {
                                             val dl = update.apkDownloadUrl
                                             if (dl != null) {
-                                                controller.enqueueDownload(dl)
+                                                controller.downloadAndInstallUpdateApk(dl)
                                             } else {
                                                 controller.createNewTab(url = update.releasePageUrl, select = true)
                                             }
