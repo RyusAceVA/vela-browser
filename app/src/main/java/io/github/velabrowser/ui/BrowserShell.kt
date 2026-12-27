@@ -494,9 +494,10 @@ private fun ViewportContent(
                 update = { container ->
                     val targetWv = controller.getOrCreateWebView(tab)
                     // Bind real Activity context so Android IME keyboard opens instantaneously on first tap!
-                    (targetWv.context as? MutableContextWrapper)?.baseContext = container.context
-                    targetWv.isFocusable = true
-                    targetWv.isFocusableInTouchMode = true
+                    val mcw = targetWv.context as? MutableContextWrapper
+                    if (mcw != null && mcw.baseContext !== container.context) {
+                        mcw.baseContext = container.context
+                    }
                     if (container.childCount != 1 || container.getChildAt(0) !== targetWv) {
                         (targetWv.parent as? ViewGroup)?.removeView(targetWv)
                         container.removeAllViews()

@@ -501,6 +501,15 @@ class BrowserController(private val appContext: Context) {
         return wv
     }
 
+    private val chromeMobileUserAgent: String by lazy {
+        val raw = runCatching { WebSettings.getDefaultUserAgent(appContext) }.getOrDefault("")
+        raw.replace("; wv)", ")")
+            .replace(Regex("Version/\\d+\\.\\d+\\s+"), "")
+            .ifBlank {
+                "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(tabId: String, isPrivate: Boolean): WebView {
         val wv = WebView(MutableContextWrapper(appContext)).apply {
@@ -510,7 +519,8 @@ class BrowserController(private val appContext: Context) {
             )
             isFocusable = true
             isFocusableInTouchMode = true
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            // IMPORTANT: Keep default LAYER_TYPE_NONE so Chromium uses direct GPU compositing
+            // (LAYER_TYPE_HARDWARE adds a second offscreen FBO copy per frame and slows down animations!)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             }
@@ -565,7 +575,11 @@ class BrowserController(private val appContext: Context) {
                     if (settings.httpsUpgrade) {
                         processed = AdBlockEngine.upgradeHttpsIfNeeded(processed)
                     }
-                    processed = applyGoogleColorSchemeParam(processed, isPrivate)
+                    // On Android 12+, UiModeManager already signals native prefers-color-scheme to Google;
+                    // avoid cancelling/reloading in-page Google transitions (like Mode IA udm=50)!
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        processed = applyGoogleColorSchemeParam(processed, isPrivate)
+                    }
                     if (processed != rawUrl) {
                         view.loadUrl(processed, buildPrivacyHeaders(isPrivate))
                         return true
@@ -731,10 +745,15 @@ class BrowserController(private val appContext: Context) {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
+                val cur = tabs.firstOrNull { it.id == tabId }
+                val nextLoading = newProgress in 1..99
+                if (cur != null && cur.isLoading == nextLoading && kotlin.math.abs(cur.progress - newProgress) < 12 && newProgress != 100) {
+                    return
+                }
                 updateTab(tabId) {
                     it.copy(
                         progress = newProgress,
-                        isLoading = newProgress in 1..99,
+                        isLoading = nextLoading,
                     )
                 }
             }
@@ -764,6 +783,10 @@ class BrowserController(private val appContext: Context) {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = !isPrivate
+            // Strip "; wv" & "Version/4.0" so Google Search & Gemini AI Mode serve the fast Chrome Mobile bundle!
+            if (userAgentString.isNullOrBlank() || userAgentString.contains("; wv)")) {
+                userAgentString = chromeMobileUserAgent
+            }
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true
@@ -1205,7 +1228,7 @@ class BrowserController(private val appContext: Context) {
         wv.settings.userAgentString = if (nextDesktop) {
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         } else {
-            null
+            chromeMobileUserAgent
         }
         wv.settings.useWideViewPort = true
         wv.reload()
