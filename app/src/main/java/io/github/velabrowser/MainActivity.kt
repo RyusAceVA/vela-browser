@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -84,10 +85,24 @@ class MainActivity : ComponentActivity() {
     private var openOmniboxTrigger: (() -> Unit)? = null
     private var openNewTabTrigger: ((Boolean) -> Unit)? = null
 
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::controller.isInitialized) {
+            controller.onFileChooserResult(result.resultCode, result.data)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         controller = BrowserController(applicationContext)
+        controller.onLaunchFileChooser = { chooserIntent ->
+            runCatching {
+                fileChooserLauncher.launch(chooserIntent)
+                true
+            }.getOrDefault(false)
+        }
         controller.syncAppNightMode()
         handleIncomingIntent(intent)
 
@@ -156,6 +171,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (::controller.isInitialized) {
+            controller.onLaunchFileChooser = null
             controller.dispose()
         }
     }

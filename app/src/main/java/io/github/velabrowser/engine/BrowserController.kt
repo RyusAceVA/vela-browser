@@ -1,6 +1,7 @@
 package io.github.velabrowser.engine
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
 import android.app.UiModeManager
 import android.content.ClipData
@@ -29,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -128,6 +131,29 @@ class BrowserController(private val appContext: Context) {
         private set
 
     private var pendingInstallApkUrl: String? = null
+
+    private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+    var onLaunchFileChooser: ((Intent) -> Boolean)? = null
+
+    fun onFileChooserResult(resultCode: Int, data: Intent?) {
+        val callback = pendingFilePathCallback ?: return
+        pendingFilePathCallback = null
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            callback.onReceiveValue(null)
+            return
+        }
+        val uris = buildList {
+            val clip = data.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { add(it) }
+                }
+            } else {
+                data.data?.let { add(it) }
+            }
+        }
+        callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
 
     var settings by mutableStateOf(settingsStore.load())
         private set
@@ -771,6 +797,52 @@ class BrowserController(private val appContext: Context) {
                 if (tab != null && !tab.isPrivate) {
                     faviconCache.put(view.url ?: tab.url, icon)
                 }
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                // Always clear any stale callback so Chromium never locks <input type="file">
+                pendingFilePathCallback?.onReceiveValue(null)
+                pendingFilePathCallback = filePathCallback
+
+                val normalizedMimes = fileChooserParams.acceptTypes
+                    .orEmpty()
+                    .flatMap { it.split(",") }
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .mapNotNull { raw ->
+                        when {
+                            raw.contains("/") -> raw
+                            raw.startsWith(".") -> MimeTypeMap.getSingleton()
+                                .getMimeTypeFromExtension(raw.removePrefix(".").lowercase())
+                            else -> null
+                        }
+                    }
+                    .distinct()
+
+                val baseIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    type = if (normalizedMimes.size == 1) normalizedMimes.first() else "*/*"
+                    if (normalizedMimes.size > 1) {
+                        putExtra(Intent.EXTRA_MIME_TYPES, normalizedMimes.toTypedArray())
+                    }
+                    if (fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+
+                val chooserTitle = fileChooserParams.title?.takeIf { it.isNotBlank() } ?: "Sélectionner un fichier"
+                val launched = onLaunchFileChooser?.invoke(Intent.createChooser(baseIntent, chooserTitle)) == true
+                if (!launched) {
+                    pendingFilePathCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    return false
+                }
+                return true
             }
         }
 
